@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { authorizeSnapshotExport } from '../_shared/exportAllowList.js';
-import { attendanceRows, playedOnDate, playerRows } from '../_shared/peladaRecords.js';
+import { playedOnDate, playerRows, sessionLocation } from '../_shared/peladaRecords.js';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -64,25 +64,28 @@ Deno.serve(async (req) => {
 
   if (action === 'pull') {
     const { data, error } = await supabase
-      .from('players')
-      .select('id,name,goalkeeper_only,prefer_goalkeeper,joined_at');
+      .from('people')
+      .select('id,name,joined_at,goalkeepers(goalkeeper_only,prefer_goalkeeper)');
     if (error) return jsonResponse({ ok: false, error: error.message }, 500);
     return jsonResponse({
       ok: true,
-      players: (data || []).map((row) => ({
-        id: row.id,
-        name: row.name,
-        goalkeeperOnly: row.goalkeeper_only,
-        preferGoalkeeper: row.prefer_goalkeeper,
-        joinedAt: row.joined_at,
-      })),
+      players: (data || []).map((row) => {
+        const flags = Array.isArray(row.goalkeepers) ? row.goalkeepers[0] : row.goalkeepers;
+        return {
+          id: row.id,
+          name: row.name,
+          goalkeeperOnly: Boolean(flags?.goalkeeper_only),
+          preferGoalkeeper: Boolean(flags?.prefer_goalkeeper),
+          joinedAt: row.joined_at,
+        };
+      }),
     });
   }
 
   if (action === 'delete') {
     const playerId = typeof body.playerId === 'string' ? body.playerId : '';
     if (!playerId) return jsonResponse({ ok: false, error: 'playerId required' }, 400);
-    const { error } = await supabase.from('players').delete().eq('id', playerId);
+    const { error } = await supabase.from('people').delete().eq('id', playerId);
     if (error) return jsonResponse({ ok: false, error: error.message }, 500);
     return jsonResponse({ ok: true });
   }
@@ -90,37 +93,19 @@ Deno.serve(async (req) => {
   const rows = playerRows(Array.isArray(body.players) ? body.players : []);
   if (action === 'upsert') {
     if (rows.length === 0) return jsonResponse({ ok: true, count: 0 });
-    const { error } = await supabase.from('players').upsert(rows);
+    const { error } = await supabase.rpc('sync_people', { p_people: rows });
     if (error) return jsonResponse({ ok: false, error: error.message }, 500);
     return jsonResponse({ ok: true, count: rows.length });
   }
 
-  const playedOn = playedOnDate(body.playedOn);
-  if (rows.length > 0) {
-    const { error: playerError } = await supabase.from('players').upsert(rows);
-    if (playerError) return jsonResponse({ ok: false, error: playerError.message }, 500);
+  const { data: session, error: registerError } = await supabase.rpc('register_attendance', {
+    p_played_on: playedOnDate(body.playedOn),
+    p_location: sessionLocation(body.location),
+    p_people: rows,
+  });
+  if (registerError || !session) {
+    return jsonResponse({ ok: false, error: registerError?.message ?? 'register failed' }, 500);
   }
 
-  const { data: pelada, error: peladaError } = await supabase
-    .from('peladas')
-    .upsert({ played_on: playedOn }, { onConflict: 'played_on' })
-    .select('id')
-    .single();
-  if (peladaError || !pelada) {
-    return jsonResponse({ ok: false, error: peladaError?.message ?? 'pelada upsert failed' }, 500);
-  }
-
-  const { error: deleteError } = await supabase
-    .from('pelada_players')
-    .delete()
-    .eq('pelada_id', pelada.id);
-  if (deleteError) return jsonResponse({ ok: false, error: deleteError.message }, 500);
-
-  const presence = attendanceRows(pelada.id, Array.isArray(body.players) ? body.players : []);
-  if (presence.length > 0) {
-    const { error: insertError } = await supabase.from('pelada_players').insert(presence);
-    if (insertError) return jsonResponse({ ok: false, error: insertError.message }, 500);
-  }
-
-  return jsonResponse({ ok: true, peladaId: pelada.id, count: presence.length });
+  return jsonResponse({ ok: true, peladaId: session.session_id, count: session.count });
 });
