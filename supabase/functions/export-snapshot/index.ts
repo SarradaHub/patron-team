@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
-import { authorizeSnapshotExport } from '../_shared/exportAllowList.js';
+import { authorizeAdmin } from '../_shared/adminAuth.js';
 
 const CHUNK_SIZE = 500;
 
@@ -188,13 +188,13 @@ Deno.serve(async (req) => {
   });
 
   const token = bearerToken(req.headers.get('Authorization'));
-  let user: { email?: string | null } | null = null;
+  let user: { email?: string | null; app_metadata?: { role?: unknown } } | null = null;
   if (token) {
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
     if (!userError && userData?.user) user = userData.user;
   }
 
-  const decision = authorizeSnapshotExport(user, Deno.env.get('EXPORT_ALLOWED_EMAILS'));
+  const decision = authorizeAdmin(user);
   if (!decision.allowed) {
     return jsonResponse({ ok: false, error: decision.error }, decision.status);
   }
