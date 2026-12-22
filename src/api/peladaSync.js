@@ -1,5 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabaseClient.js';
-import { attendanceRole } from '../../supabase/functions/_shared/peladaRecords.js';
+import { attendanceRole, brasiliaDate } from '../../supabase/functions/_shared/peladaRecords.js';
 
 export { attendanceRole };
 
@@ -42,7 +42,7 @@ export function deleteRemotePlayer(playerId) {
   return callPelada('delete', { playerId });
 }
 
-export function registerPelada(players, playedOn = new Date().toISOString().slice(0, 10)) {
+export function registerPelada(players, playedOn = brasiliaDate()) {
   return callPelada('register', {
     playedOn,
     players: players || [],

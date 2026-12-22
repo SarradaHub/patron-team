@@ -591,6 +591,79 @@ textarea {
   text-align: center;
 }
 
+/* ---------- Busca de jogador (react-select sem estilo próprio) ---------- */
+.player-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.player-select__control {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--cor-borda);
+  border-radius: 6px;
+  background: var(--cor-fundo-input);
+  color: var(--cor-texto);
+  font-size: 0.9rem;
+  transition: border-color 0.2s;
+}
+
+.player-select__control--is-focused {
+  border-color: var(--cor-focus-ring);
+  box-shadow: 0 0 0 2px var(--cor-focus-ring);
+}
+
+.player-select__placeholder,
+.player-select__menu-notice,
+.player-select__loading-indicator {
+  color: var(--cor-texto-secundario);
+}
+
+.player-select__menu {
+  margin: 4px 0;
+  z-index: 50;
+  overflow: hidden;
+  border: 1px solid var(--cor-borda);
+  border-radius: 6px;
+  background: var(--cor-painel);
+  box-shadow: var(--sombra);
+}
+
+.player-select__menu-notice {
+  padding: 10px 12px;
+}
+
+.player-select__option {
+  padding: 10px 12px;
+  color: var(--cor-texto);
+  cursor: pointer;
+}
+
+.player-select__option--is-focused {
+  background: var(--cor-surface-hover);
+}
+
+.player-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.player-option-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cor-tint-info);
+  color: var(--cor-marca-texto);
+  font-size: var(--tipo-meta);
+  font-weight: 600;
+}
+
+.mobile-quick-add .player-select__control {
+  min-height: 44px;
+  font-size: 16px;
+}
+
 /* ---------- Controles ---------- */
 .controls-panel .control-section {
   margin-bottom: 16px;

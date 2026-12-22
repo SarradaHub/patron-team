@@ -21,9 +21,21 @@ export function playerRows(players) {
 
 export const DEFAULT_LOCATION = 'COPM';
 
+const brasiliaDateFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/** Dia civil em Brasília (AAAA-MM-DD); o pickup-game-manager cobra a diária nesse dia. */
+export function brasiliaDate(date = new Date()) {
+  return brasiliaDateFormat.format(date);
+}
+
 export function playedOnDate(value) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  return new Date().toISOString().slice(0, 10);
+  return brasiliaDate();
 }
 
 export function sessionLocation(value) {
