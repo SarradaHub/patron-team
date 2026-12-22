@@ -724,6 +724,27 @@ textarea {
   max-width: none;
 }
 
+.admin-gate-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cor-borda);
+}
+
+.admin-gate-providers p {
+  margin: 0;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--cor-texto-secundario);
+}
+
+.admin-gate-notice {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
 /* ---------- Lista de jogadores ---------- */
 .queue-panel {
   display: flex;
