@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
+import AdminGate from './components/AdminGate.jsx';
 import { applyTheme, getInitialTheme, syncThemeColorMeta } from './theme.js';
 
 applyTheme(getInitialTheme());
@@ -23,7 +24,9 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
  */
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <AdminGate>
+      <App />
+    </AdminGate>
   </React.StrictMode>
 );
 

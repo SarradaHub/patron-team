@@ -710,6 +710,20 @@ textarea {
   max-width: 320px;
 }
 
+.admin-gate {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+}
+
+.admin-gate-panel {
+  width: min(100%, 360px);
+}
+
+.admin-gate-panel .cloud-login {
+  max-width: none;
+}
+
 /* ---------- Lista de jogadores ---------- */
 .queue-panel {
   display: flex;
