@@ -23,4 +23,4 @@ port = 54323
 verify_jwt = true
 
 [functions.sync-pelada]
-verify_jwt = true
+verify_jwt = false

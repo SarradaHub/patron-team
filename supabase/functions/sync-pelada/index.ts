@@ -57,9 +57,12 @@ Deno.serve(async (req) => {
     if (!userError && userData?.user) user = userData.user;
   }
 
-  const decision = authorizeSnapshotExport(user, Deno.env.get('EXPORT_ALLOWED_EMAILS'));
-  if (!decision.allowed) {
-    return jsonResponse({ ok: false, error: decision.error }, decision.status);
+  // A presença do dia é aberta: o app envia sem login. Elenco e remoções exigem e-mail autorizado.
+  if (action !== 'register') {
+    const decision = authorizeSnapshotExport(user, Deno.env.get('EXPORT_ALLOWED_EMAILS'));
+    if (!decision.allowed) {
+      return jsonResponse({ ok: false, error: decision.error }, decision.status);
+    }
   }
 
   if (action === 'pull') {
