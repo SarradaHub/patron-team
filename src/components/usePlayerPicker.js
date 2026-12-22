@@ -3,13 +3,19 @@ import { useState } from 'react';
 /**
  * Estado do campo de jogador. Escolher uma opção (jogador existente ou "Cadastrar") já adiciona;
  * o botão envia o texto digitado. As ações devolvem 'empty', 'added' ou 'rejected'.
+ * O campo limpa na hora do envio para aceitar o próximo nome enquanto o anterior ainda grava;
+ * se o cadastro for recusado, o texto volta, a menos que já tenham digitado outro.
  */
 export function usePlayerPicker({ onAddPlayer, onAddExistingPlayer, onAdded = () => {}, onType = () => {} }) {
   const [inputValue, setInputValue] = useState('');
 
-  const finish = (ok) => {
-    if (ok === false) return 'rejected';
+  const run = async (action, text = '') => {
     setInputValue('');
+    const ok = await action();
+    if (ok === false) {
+      setInputValue((current) => current || text);
+      return 'rejected';
+    }
     onAdded();
     return 'added';
   };
@@ -22,10 +28,10 @@ export function usePlayerPicker({ onAddPlayer, onAddExistingPlayer, onAdded = ()
   const addNew = async (name, options) => {
     const trimmed = String(name ?? '').trim();
     if (!trimmed) return 'empty';
-    return finish(await onAddPlayer(trimmed, options));
+    return run(() => onAddPlayer(trimmed, options), name);
   };
 
-  const addExisting = async (player) => finish(await onAddExistingPlayer(player));
+  const addExisting = (player) => run(() => onAddExistingPlayer(player));
 
   return {
     inputValue,

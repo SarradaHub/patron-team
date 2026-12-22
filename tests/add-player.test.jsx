@@ -103,6 +103,31 @@ describe('Adicionar jogador', () => {
     expect(onAddPlayer).not.toHaveBeenCalled();
   });
 
+  it('aceita o próximo nome enquanto o anterior ainda está gravando', async () => {
+    let finishFirst;
+    const onAddPlayer = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
+      .mockResolvedValue(true);
+    const input = await renderControls({ onAddPlayer });
+    const submit = container.querySelector('[data-testid=add-player-submit]');
+
+    await typeName(input, 'Carlos');
+    await act(async () => {
+      submit.click();
+    });
+    await typeName(input, 'Ana');
+    await act(async () => {
+      finishFirst(true);
+    });
+    expect(input.value).toBe('Ana');
+    await act(async () => {
+      submit.click();
+    });
+
+    expect(onAddPlayer.mock.calls.map(([name]) => name)).toEqual(['Carlos', 'Ana']);
+  });
+
   it('mantém o nome digitado quando o cadastro é recusado', async () => {
     const onAddPlayer = vi.fn().mockResolvedValue(false);
     const input = await renderControls({ onAddPlayer });
