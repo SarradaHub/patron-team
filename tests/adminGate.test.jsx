@@ -2,11 +2,24 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
-const { signInMock, signOutMock, getSessionMock, onAuthStateChangeMock } = vi.hoisted(() => ({
+const {
+  signInMock,
+  signOutMock,
+  getSessionMock,
+  onAuthStateChangeMock,
+  resetPasswordMock,
+  updateUserMock,
+  oauthMock,
+  providersMock,
+} = vi.hoisted(() => ({
   signInMock: vi.fn(),
   signOutMock: vi.fn(),
   getSessionMock: vi.fn(),
   onAuthStateChangeMock: vi.fn(),
+  resetPasswordMock: vi.fn(),
+  updateUserMock: vi.fn(),
+  oauthMock: vi.fn(),
+  providersMock: vi.fn(),
 }));
 
 vi.mock('../src/lib/supabaseClient.js', () => ({
@@ -16,9 +29,13 @@ vi.mock('../src/lib/supabaseClient.js', () => ({
       signOut: signOutMock,
       getSession: getSessionMock,
       onAuthStateChange: onAuthStateChangeMock,
+      resetPasswordForEmail: resetPasswordMock,
+      updateUser: updateUserMock,
+      signInWithOAuth: oauthMock,
     },
   },
   isSupabaseConfigured: () => true,
+  fetchEnabledProviders: providersMock,
 }));
 
 import AdminGate from '../src/components/AdminGate.jsx';
@@ -61,7 +78,12 @@ describe('AdminGate', () => {
     onAuthStateChangeMock.mockReset().mockReturnValue({
       data: { subscription: { unsubscribe() {} } },
     });
+    resetPasswordMock.mockReset().mockResolvedValue({ error: null });
+    updateUserMock.mockReset();
+    oauthMock.mockReset().mockResolvedValue({ error: null });
+    providersMock.mockReset().mockResolvedValue([]);
     vi.stubGlobal('localStorage', memoryStorage());
+    window.history.replaceState(null, '', '/');
   });
 
   afterEach(() => {
@@ -80,6 +102,22 @@ describe('AdminGate', () => {
           <p data-testid="app">app</p>
         </AdminGate>
       );
+    });
+    await flush();
+  }
+
+  function buttonByText(text) {
+    return [...container.querySelectorAll('button')].find((button) => button.textContent.trim() === text);
+  }
+
+  async function submitWith(fields) {
+    await act(async () => {
+      for (const [selector, value] of Object.entries(fields)) {
+        setNativeValue(container.querySelector(selector), value);
+      }
+    });
+    await act(async () => {
+      container.querySelector('form').requestSubmit();
     });
     await flush();
   }
@@ -135,5 +173,54 @@ describe('AdminGate', () => {
     getSessionMock.mockResolvedValue({ data: { session: null }, error: { name: 'AuthRetryableFetchError' } });
     await renderGate();
     expect(container.querySelector('[data-testid="app"]')).not.toBeNull();
+  });
+
+  it('envia o link de nova senha de volta para o próprio app', async () => {
+    await renderGate();
+    await act(async () => buttonByText('Esqueci minha senha').click());
+    await submitWith({ '#admin-email': ' org@pelada.test ' });
+
+    expect(resetPasswordMock).toHaveBeenCalledWith('org@pelada.test', {
+      redirectTo: `${window.location.origin}/`,
+    });
+    expect(container.querySelector('[role="status"]').textContent).toContain('enviamos um link');
+  });
+
+  it('pede a nova senha ao voltar do e-mail e abre o app para o admin', async () => {
+    window.history.replaceState(null, '', '/#access_token=t&type=recovery');
+    getSessionMock.mockResolvedValue({ data: { session: { user: admin } } });
+    updateUserMock.mockResolvedValue({ data: { user: admin }, error: null });
+    await renderGate();
+
+    expect(container.querySelector('[data-testid="app"]')).toBeNull();
+    await submitWith({ '#admin-password': 'curta' });
+    expect(container.querySelector('[role="alert"]').textContent).toContain('pelo menos 8');
+    expect(updateUserMock).not.toHaveBeenCalled();
+
+    await submitWith({ '#admin-password': 'senha-nova-123' });
+    expect(updateUserMock).toHaveBeenCalledWith({ password: 'senha-nova-123' });
+    expect(container.querySelector('[data-testid="app"]')).not.toBeNull();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('mostra só os provedores ligados no Supabase e volta para o app depois', async () => {
+    providersMock.mockResolvedValue([{ id: 'google', label: 'Google' }]);
+    await renderGate();
+
+    expect(buttonByText('Google')).toBeDefined();
+    expect(buttonByText('GitHub')).toBeUndefined();
+    await act(async () => buttonByText('Google').click());
+    expect(oauthMock).toHaveBeenCalledWith({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/` },
+    });
+  });
+
+  it('recusa com aviso quem volta do login social sem papel admin', async () => {
+    getSessionMock.mockResolvedValue({ data: { session: { user: stranger } } });
+    await renderGate();
+
+    expect(container.querySelector('[role="alert"]').textContent).toBe('Esta conta não é de administrador.');
+    expect(container.querySelector('[data-testid="app"]')).toBeNull();
   });
 });
