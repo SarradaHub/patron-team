@@ -134,7 +134,6 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [cloudEmail, setCloudEmail] = useState(null);
-  const [pendingPelada, setPendingPelada] = useState(false);
   const [pendingSnapshot, setPendingSnapshot] = useState(null);
   const timerExpiredRef = useRef(new Set());
   const cloudEmailRef = useRef(null);
@@ -878,12 +877,6 @@ export default function App() {
         setPendingSnapshot(null);
         await sendCloudExport(snapshot);
       }
-      if (pendingPelada) {
-        setPendingPelada(false);
-        const local = await getPlayers(false);
-        await registerPelada(local);
-        toast.success(`Pelada de hoje registrada (${local.length} jogadores).`);
-      }
     } catch (err) {
       setLoginError(err?.message || 'Não foi possível entrar.');
     }
@@ -966,12 +959,6 @@ export default function App() {
 
   const handleRegisterPelada = async () => {
     try {
-      if (!cloudEmailRef.current) {
-        setPendingPelada(true);
-        setLoginError('');
-        setLoginOpen(true);
-        return;
-      }
       const local = await getPlayers(false);
       await registerPelada(local);
       toast.success(`Pelada de hoje registrada (${local.length} jogadores).`);
