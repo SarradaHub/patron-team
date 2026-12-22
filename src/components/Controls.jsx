@@ -1,12 +1,17 @@
 import React, { useState, useRef } from 'react';
 import { teamSizeFromInput } from '../domain/teamSize.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import PlayerNameSelect from './PlayerNameSelect.jsx';
+import { usePlayerPicker } from './usePlayerPicker.js';
 
 /**
  * Controles: jogadores, formar todos os times possíveis (limite N), agendar próxima partida, manutenção.
  */
 export default function Controls({
   onAddPlayer,
+  onAddExistingPlayer = () => {},
+  players = [],
+  loadRemotePlayers = null,
   onFormTeam,
   onScheduleNext,
   onRunMaintenance,
@@ -17,23 +22,25 @@ export default function Controls({
   teamSize,
   onTeamSizeChange,
 }) {
-  const [playerName, setPlayerName] = useState('');
   const [nameError, setNameError] = useState('');
   const [addAsGoalkeeperOnly, setAddAsGoalkeeperOnly] = useState(false);
   const playerNameInputRef = useRef(null);
   const [showMaintenanceConfirm, setShowMaintenanceConfirm] = useState(false);
+  const picker = usePlayerPicker({
+    onAddPlayer,
+    onAddExistingPlayer,
+    onType: () => setNameError(''),
+    onAdded: () => {
+      setNameError('');
+      setAddAsGoalkeeperOnly(false);
+      playerNameInputRef.current?.focus();
+    },
+  });
 
-  const handleAddPlayer = (e) => {
+  const handleAddPlayer = async (e) => {
     e.preventDefault();
-    const name = playerName.trim();
-    if (!name) {
-      setNameError('Informe o nome do jogador.');
-      return;
-    }
-    onAddPlayer(name, { goalkeeperOnly: addAsGoalkeeperOnly });
-    setPlayerName('');
-    setNameError('');
-    setAddAsGoalkeeperOnly(false);
+    const result = await picker.submit({ goalkeeperOnly: addAsGoalkeeperOnly });
+    if (result === 'empty') setNameError('Informe o nome do jogador.');
     playerNameInputRef.current?.focus();
   };
 
@@ -55,21 +62,19 @@ export default function Controls({
           Nome
         </label>
         <form onSubmit={handleAddPlayer} className="add-player-form">
-          <input
-            id="add-player-name"
-            type="text"
-            data-testid="add-player-input"
+          <PlayerNameSelect
             ref={playerNameInputRef}
-            value={playerName}
-            onChange={(e) => {
-              setPlayerName(e.target.value);
-              if (nameError) setNameError('');
-            }}
-            placeholder="Nome do jogador..."
-            className="input-text"
+            inputId="add-player-name"
+            testId="add-player-input"
+            players={players}
+            loadRemotePlayers={loadRemotePlayers}
+            onSelectPlayer={picker.addExisting}
+            onCreatePlayer={(name) => picker.addNew(name, { goalkeeperOnly: addAsGoalkeeperOnly })}
+            inputValue={picker.inputValue}
+            onInputChange={picker.type}
             autoFocus
-            aria-invalid={nameError ? 'true' : undefined}
-            aria-describedby={nameError ? 'add-player-error' : undefined}
+            invalid={Boolean(nameError)}
+            describedBy={nameError ? 'add-player-error' : undefined}
           />
           <button
             type="submit"

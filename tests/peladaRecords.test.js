@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { playedOnDate, playerRows, sessionLocation } from '../supabase/functions/_shared/peladaRecords.js';
+import {
+  brasiliaDate,
+  playedOnDate,
+  playerRows,
+  sessionLocation,
+} from '../supabase/functions/_shared/peladaRecords.js';
 
 describe('registros da pelada', () => {
   it('monta o elenco do dia', () => {
@@ -21,6 +26,11 @@ describe('registros da pelada', () => {
   it('aceita só uma data AAAA-MM-DD', () => {
     expect(playedOnDate('2026-12-17')).toBe('2026-12-17');
     expect(playedOnDate('ontem')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('usa o dia civil de Brasília, mesmo depois das 21h', () => {
+    expect(brasiliaDate(new Date('2026-12-23T01:30:00.000Z'))).toBe('2026-12-22');
+    expect(brasiliaDate(new Date('2026-12-23T03:00:00.000Z'))).toBe('2026-12-23');
   });
 
   it('usa COPM quando o local não vem', () => {

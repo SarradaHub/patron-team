@@ -1,21 +1,33 @@
 import React, { useRef, useState } from 'react';
+import PlayerNameSelect from './PlayerNameSelect.jsx';
+import { usePlayerPicker } from './usePlayerPicker.js';
 
 /**
  * Barra fixa de entrada rápida (só abaixo de 1024px): mesmo `onAddPlayer` do formulário de Controles.
  */
-export default function MobileQuickAdd({ onAddPlayer, disabled = false }) {
-  const [name, setName] = useState('');
+export default function MobileQuickAdd({
+  onAddPlayer,
+  onAddExistingPlayer = () => {},
+  players = [],
+  loadRemotePlayers = null,
+  disabled = false,
+}) {
   const [goalkeeperOnly, setGoalkeeperOnly] = useState(false);
   const inputRef = useRef(null);
+  const picker = usePlayerPicker({
+    onAddPlayer,
+    onAddExistingPlayer,
+    onAdded: () => {
+      setGoalkeeperOnly(false);
+      inputRef.current?.focus();
+    },
+  });
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    const trimmed = name.trim();
     inputRef.current?.focus();
-    if (!trimmed || disabled) return;
-    onAddPlayer(trimmed, { goalkeeperOnly });
-    setName('');
-    setGoalkeeperOnly(false);
+    if (disabled) return;
+    await picker.submit({ goalkeeperOnly });
   };
 
   return (
@@ -28,17 +40,17 @@ export default function MobileQuickAdd({ onAddPlayer, disabled = false }) {
       <label className="visually-hidden" htmlFor="mobile-add-input">
         Nome do jogador
       </label>
-      <input
-        id="mobile-add-input"
+      <PlayerNameSelect
         ref={inputRef}
-        type="text"
-        className="input-text"
-        placeholder="Nome do jogador..."
-        autoComplete="off"
-        enterKeyHint="done"
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        data-testid="mobile-add-input"
+        inputId="mobile-add-input"
+        testId="mobile-add-input"
+        players={players}
+        loadRemotePlayers={loadRemotePlayers}
+        onSelectPlayer={picker.addExisting}
+        onCreatePlayer={(name) => picker.addNew(name, { goalkeeperOnly })}
+        inputValue={picker.inputValue}
+        onInputChange={picker.type}
+        menuPlacement="top"
       />
       <button
         type="button"

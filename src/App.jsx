@@ -49,6 +49,7 @@ import {
   registerPelada,
 } from './api/peladaSync.js';
 import { parseRoster, serializeRoster } from './domain/playerRosterFile.js';
+import { findPlayerByName } from './domain/playerSearch.js';
 import { supabase } from './lib/supabaseClient.js';
 import { clearLocalAppCache } from './api/localDataClear.js';
 import { sortWaitingTeamsForRound } from './domain/waitingQueueOrder.js';
@@ -396,19 +397,62 @@ export default function App() {
     }
   };
 
+  const loadRemotePlayers = useCallback(() => pullRemotePlayers(), []);
+
+  const findRegisteredPlayer = async (name) => {
+    const local = findPlayerByName(players, name);
+    if (local || !cloudEmailRef.current) return local;
+    try {
+      return findPlayerByName(await pullRemotePlayers(), name);
+    } catch {
+      return null;
+    }
+  };
+
   const handleAddPlayer = async (name, options = {}) => {
+    const registered = await findRegisteredPlayer(name);
+    if (registered) {
+      toast.error(`"${registered.name}" já está cadastrado. Selecione o jogador na lista.`);
+      return false;
+    }
     try {
       const created = await addPlayer(name, options);
+      const mirrored = mirrorRoster(() => pushPlayers([created]));
       toast.success(
         options.goalkeeperOnly
           ? `Goleiro "${name}" adicionado (só lista de goleiros).`
           : `Jogador ${name} entrou na fila`
       );
       await refreshData();
-      await mirrorRoster(() => pushPlayers([created]));
+      await mirrored;
+      return true;
     } catch (err) {
       toast.error(`Erro: ${err.message}`);
+      return false;
     }
+  };
+
+  const handleAddExistingPlayer = async (player) => {
+    if (players.some((p) => p.id === player.id)) {
+      toast(`${player.name} já está no elenco.`);
+      return true;
+    }
+    try {
+      await ensurePlayerRecord(player);
+      toast.success(`Jogador ${player.name} entrou na fila`);
+      await refreshData();
+      return true;
+    } catch (err) {
+      toast.error(`Erro: ${err.message}`);
+      return false;
+    }
+  };
+
+  const playerPickerProps = {
+    players,
+    loadRemotePlayers: cloudEmail ? loadRemotePlayers : null,
+    onAddPlayer: handleAddPlayer,
+    onAddExistingPlayer: handleAddExistingPlayer,
   };
 
   const playerNameById = (id) => players.find((p) => p.id === id)?.name || 'Jogador';
@@ -1047,7 +1091,7 @@ export default function App() {
       {activeTab === 'queue' ? (
         <main className="app-main operational-grid">
           <Controls
-            onAddPlayer={handleAddPlayer}
+            {...playerPickerProps}
             onFormTeam={handleFormTeam}
             onScheduleNext={handleScheduleNext}
             onRunMaintenance={handleRunMaintenance}
@@ -1233,7 +1277,7 @@ export default function App() {
       )}
 
       {activeTab === 'queue' && (
-        <MobileQuickAdd onAddPlayer={handleAddPlayer} disabled={!activeRoundId} />
+        <MobileQuickAdd {...playerPickerProps} disabled={!activeRoundId} />
       )}
 
       {statsModalMatch && activeRoundId && (
