@@ -1,34 +1,26 @@
 import React from 'react';
-
-function sortByJoinedAtAsc(players) {
-  return [...players].sort((a, b) => {
-    const ta = a?.joinedAt ? new Date(a.joinedAt).getTime() : Number.POSITIVE_INFINITY;
-    const tb = b?.joinedAt ? new Date(b.joinedAt).getTime() : Number.POSITIVE_INFINITY;
-    return ta - tb;
-  });
-}
+import QueueMoveButtons from './QueueMoveButtons.jsx';
+import { sortPlayersByQueueOrder } from '../domain/queueOrder.js';
 
 function statusText(player) {
-  switch (player.status) {
-    case 'in_field':
-      return 'Em campo';
-    case 'injured':
-      return 'Lesionado';
-    case 'tired':
-      return 'Cansado';
-    default:
-      return 'Disponível';
-  }
+  if (player.status === 'in_field') return 'Em campo';
+  if (player.status === 'tired') return 'Cansado';
+  return 'Disponível';
 }
 
-export default function GoalkeeperQueuePanel({ players = [], onDeletePlayer }) {
-  const goalkeeperPlayers = sortByJoinedAtAsc(
+const BADGE_CLASS = {
+  in_field: 'badge-positive',
+  tired: 'badge-warning',
+};
+
+export default function GoalkeeperQueuePanel({ players = [], onDeletePlayer, onMove }) {
+  const goalkeeperPlayers = sortPlayersByQueueOrder(
     players.filter((p) => Boolean(p.preferGoalkeeper))
   );
 
   return (
-    <div className="panel queue-panel goalkeeper-panel">
-      <h2>Lista de goleiros ({goalkeeperPlayers.length})</h2>
+    <div className="queue-list-block goalkeeper-panel" data-testid="goalkeeper-panel">
+      <h3 className="subpanel-title">Goleiros ({goalkeeperPlayers.length})</h3>
       {goalkeeperPlayers.length === 0 ? (
         <p className="empty-message">Nenhum goleiro. Marque Só goleiro ao adicionar um jogador.</p>
       ) : (
@@ -36,13 +28,28 @@ export default function GoalkeeperQueuePanel({ players = [], onDeletePlayer }) {
           {goalkeeperPlayers.map((player, index) => (
             <li key={player.id} className="player-item">
               <span className="player-position">#{index + 1}</span>
-              <span className="player-name">{player.name || '—'}</span>
-              <span className="player-status">{statusText(player)}</span>
+              <span className="player-main">
+                <span className="player-name">{player.name || '—'}</span>
+              </span>
+              <span className={`badge ${BADGE_CLASS[player.status] || 'badge-neutral'} player-status`}>
+                {statusText(player)}
+              </span>
+              <QueueMoveButtons
+                name={player.name}
+                isFirst={index === 0}
+                isLast={index === goalkeeperPlayers.length - 1}
+                onMove={
+                  onMove
+                    ? (direction) =>
+                        onMove(player, direction, goalkeeperPlayers.map((p) => p.id))
+                    : null
+                }
+              />
               {onDeletePlayer && (
-                <div className="player-actions">
+                <div className="player-actions player-actions-edit">
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm btn-danger-outline"
+                    className="btn btn-ghost btn-sm btn-danger-text"
                     onClick={() => onDeletePlayer(player)}
                     title={
                       player.goalkeeperOnly

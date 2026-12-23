@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { planNextMatch, availablePlayersFifo } from '../src/domain/postMatchFlow.js';
+import {
+  planNextMatch,
+  availablePlayersFifo,
+  countWaitingLinePlayers,
+  drawNeedsWinnerPick,
+} from '../src/domain/postMatchFlow.js';
 
 const rid = 'r1';
 const mkTeam = (id, status, players, extra = {}) => ({
@@ -266,5 +271,80 @@ describe('planNextMatch', () => {
       tiebreakerWinnerTeamId: 'A',
     });
     expect(plan.type).toBe('none');
+  });
+});
+
+describe('empate com fila de espera sem 1 time', () => {
+  const match = { teamA: 'A', teamB: 'B' };
+  const fieldAndShortWaiting = () => [
+    mkTeam('A', 'in_field', ['a1', 'a2', 'a3', 'a4', 'a5']),
+    mkTeam('B', 'in_field', ['b1', 'b2', 'b3', 'b4', 'b5']),
+    mkTeam('W', 'waiting', ['w1', 'w2', 'w3'], { enteredWaitingAt: '2018-01-01T00:00:00.000Z' }),
+  ];
+
+  it('conta elencos em espera e soltos na fila, sem Só goleiro', () => {
+    const teams = fieldAndShortWaiting();
+    const players = [
+      mkPlayer('q1', 'available'),
+      { ...mkPlayer('gk', 'available'), goalkeeperOnly: true },
+      mkPlayer('t1', 'tired'),
+    ];
+    expect(countWaitingLinePlayers(teams, players, rid)).toBe(4);
+    expect(drawNeedsWinnerPick({ teams, players, roundId: rid, teamSize: 5 })).toBe(true);
+    expect(drawNeedsWinnerPick({ teams, players, roundId: rid, teamSize: 4 })).toBe(false);
+  });
+
+  it('sem escolha do vencedor não planeja', () => {
+    const plan = planNextMatch({
+      roundId: rid,
+      match,
+      result: 'draw',
+      teams: fieldAndShortWaiting(),
+      players: [],
+      teamSize: 5,
+      preWaitingTeamIds: ['W'],
+      tiebreakerWinnerTeamId: null,
+    });
+    expect(plan).toEqual({ type: 'none', reason: 'vencedor_obrigatorio_empate' });
+  });
+
+  it('o escolhido fica e enfrenta o time em espera completado pelo perdedor', () => {
+    const plan = planNextMatch({
+      roundId: rid,
+      match,
+      result: 'draw',
+      teams: fieldAndShortWaiting(),
+      players: [mkPlayer('q1', 'available', '2019-01-01T00:00:00.000Z')],
+      teamSize: 5,
+      preWaitingTeamIds: ['W'],
+      tiebreakerWinnerTeamId: 'B',
+    });
+    expect(plan.type).toBe('resize_waiting_schedule');
+    expect(plan.winnerId).toBe('B');
+    expect(plan.waitingTeamId).toBe('W');
+    expect(plan.mergedPlayerIds).toEqual(['w1', 'w2', 'w3', 'q1', 'a1']);
+  });
+
+  it('sem time em espera o escolhido fica em campo sem próxima partida', () => {
+    const teams = fieldAndShortWaiting().filter((t) => t.id !== 'W');
+    const plan = planNextMatch({
+      roundId: rid,
+      match,
+      result: 'draw',
+      teams,
+      players: [mkPlayer('q1', 'available'), mkPlayer('q2', 'available')],
+      teamSize: 5,
+      preWaitingTeamIds: [],
+      tiebreakerWinnerTeamId: 'A',
+    });
+    expect(plan).toEqual({ type: 'none', reason: 'sem_oponente_waiting' });
+  });
+
+  it('Só goleiro não entra para completar o time', () => {
+    const got = availablePlayersFifo(
+      [mkPlayer('p1', 'available'), { ...mkPlayer('gk', 'available'), goalkeeperOnly: true }],
+      []
+    );
+    expect(got.map((p) => p.id)).toEqual(['p1']);
   });
 });

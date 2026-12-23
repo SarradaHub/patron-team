@@ -21,9 +21,28 @@ function winnerLoserFromResult(match, result) {
 export function availablePlayersFifo(players, playerIdsInRound) {
   const inRound = new Set(playerIdsInRound);
   const byJoined = (a, b) => new Date(a.joinedAt) - new Date(b.joinedAt);
-  const inR = players.filter((p) => inRound.has(p.id) && p.status === 'available').sort(byJoined);
-  const outR = players.filter((p) => !inRound.has(p.id) && p.status === 'available').sort(byJoined);
+  const line = players.filter((p) => p.status === 'available' && !p.goalkeeperOnly);
+  const inR = line.filter((p) => inRound.has(p.id)).sort(byJoined);
+  const outR = line.filter((p) => !inRound.has(p.id)).sort(byJoined);
   return [...inR, ...outR];
+}
+
+/** Jogadores de linha esperando para jogar: elencos em espera + disponíveis soltos na fila. */
+export function countWaitingLinePlayers(teams, players, roundId) {
+  const onWaiting = new Set(
+    teams
+      .filter((t) => t.roundId === roundId && t.status === 'waiting')
+      .flatMap((t) => (t.players || []).map(String))
+  );
+  const loose = players.filter(
+    (p) => p.status === 'available' && !p.goalkeeperOnly && !onWaiting.has(String(p.id))
+  ).length;
+  return onWaiting.size + loose;
+}
+
+/** Empate em que a fila de espera não forma um time: o admin escolhe quem fica em campo. */
+export function drawNeedsWinnerPick({ teams, players, roundId, teamSize }) {
+  return countWaitingLinePlayers(teams, players, roundId) < teamSize;
 }
 
 /**
@@ -34,7 +53,8 @@ export function availablePlayersFifo(players, playerIdsInRound) {
  * @param {object[]} ctx.players
  * @param {number} ctx.teamSize
  * @param {string[]} ctx.preWaitingTeamIds — ids dos times waiting antes de finalizar (ordenados FIFO)
- * @param {string|null} ctx.tiebreakerWinnerTeamId — teamA | teamB se empate + 1 waiting pré
+ * @param {string|null} ctx.tiebreakerWinnerTeamId — teamA | teamB no empate que pede escolha:
+ *   fila de espera sem 1 time (o escolhido fica, o outro vai para a fila) ou 1 waiting pré (prioridade)
  * @returns {object} plano aplicado dentro de finalizeMatch
  */
 export function planNextMatch(ctx) {
@@ -54,7 +74,16 @@ export function planNextMatch(ctx) {
   const waitingSorted = sortWaitingTeamsForRound(teams, roundId, players, teamSize);
   const byId = Object.fromEntries(teams.map((t) => [t.id, t]));
 
+  const planCtx = { teams, players, teamSize, playerIdsInRound, waitingSorted, byId };
+
   if (result === 'draw') {
+    if (drawNeedsWinnerPick({ teams, players, roundId, teamSize })) {
+      if (!tiebreakerWinnerTeamId || ![match.teamA, match.teamB].includes(tiebreakerWinnerTeamId)) {
+        return { type: 'none', reason: 'vencedor_obrigatorio_empate' };
+      }
+      const loserId = tiebreakerWinnerTeamId === match.teamA ? match.teamB : match.teamA;
+      return planAfterWin(planCtx, tiebreakerWinnerTeamId, loserId);
+    }
     if (preWaitingCount === 1) {
       const w = teams.find((t) => t.id === preWaitingTeamIds[0]);
       if (!w || w.status !== 'waiting') return { type: 'none', reason: 'sem_waiting' };
@@ -99,7 +128,11 @@ export function planNextMatch(ctx) {
 
   const { winnerId, loserId } = winnerLoserFromResult(match, result);
   if (!winnerId || !loserId) return { type: 'none', reason: 'sem_vencedor' };
+  return planAfterWin(planCtx, winnerId, loserId);
+}
 
+function planAfterWin(ctx, winnerId, loserId) {
+  const { teamSize, players, playerIdsInRound, waitingSorted, byId } = ctx;
   const loserTeam = byId[loserId];
 
   if (waitingSorted.length === 1) {

@@ -1,138 +1,113 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import StatsTable from './StatsTable.jsx';
+import StatsKpis from './StatsKpis.jsx';
+import { buildStatsCsv, csvFilename, downloadCsv } from '../domain/statsCsv.js';
 
-const COLUMNS = [
-  { key: 'name', label: 'Jogador' },
-  { key: 'goals', label: 'Gols' },
-  { key: 'assists', label: 'Ass.' },
-  { key: 'ownGoals', label: 'G.C.' },
-  { key: 'matches', label: 'Partidas' },
-  { key: 'goalkeeperMatches', label: 'GK' },
-  { key: 'wins', label: 'V' },
-  { key: 'draws', label: 'E' },
-  { key: 'losses', label: 'D' },
+export const roundPoints = (row) => 3 * (Number(row.wins) || 0) + (Number(row.draws) || 0);
+
+const n = (key) => (row) => Number(row[key]) || 0;
+
+export const ROUND_COLUMNS = [
+  { key: 'name', label: 'Jogador', value: (row) => row.name || '', text: true, primary: true },
+  { key: 'points', label: 'Pts', value: roundPoints, emphasis: true },
+  { key: 'goals', label: 'Gols', value: n('goals') },
+  { key: 'assists', label: 'Ass.', value: n('assists') },
+  { key: 'ownGoals', label: 'G.C.', value: n('ownGoals') },
+  { key: 'matches', label: 'Partidas', value: n('matches') },
+  { key: 'goalkeeperMatches', label: 'GK', value: n('goalkeeperMatches') },
+  { key: 'wins', label: 'V', value: n('wins') },
+  { key: 'draws', label: 'E', value: n('draws') },
+  { key: 'losses', label: 'D', value: n('losses') },
 ];
 
 /**
- * Estatísticas agregadas da rodada com ordenação por coluna.
+ * Estatísticas da rodada: KPIs, busca, Pts (3×V + E), tabela/cards e CSV.
  */
-export default function RoundStatistics({ rows }) {
-  const [sortBy, setSortBy] = useState('goals');
-  const [sortDir, setSortDir] = useState('desc');
+export default function RoundStatistics({ rows, finalizedMatches = 0, roundName = 'rodada' }) {
+  const [filterText, setFilterText] = useState('');
+  const allRows = rows || [];
 
-  const handleSort = (column) => {
-    if (sortBy === column) {
-      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortBy(column);
-      setSortDir(column === 'name' ? 'asc' : 'desc');
-    }
-  };
+  const filtered = useMemo(() => {
+    const term = filterText.trim().toLowerCase();
+    if (!term) return allRows;
+    return allRows.filter((row) => (row.name || '').toLowerCase().includes(term));
+  }, [allRows, filterText]);
 
-  const sortState = (column) => {
-    if (sortBy !== column) return 'none';
-    return sortDir === 'asc' ? 'asc' : 'desc';
-  };
+  const totalGoals = allRows.reduce(
+    (sum, row) => sum + (Number(row.goals) || 0) + (Number(row.ownGoals) || 0),
+    0
+  );
+  const average = finalizedMatches > 0 ? (totalGoals / finalizedMatches).toFixed(1).replace('.', ',') : '0';
 
-  const sortCue = (column) => {
-    const word = sortState(column) === 'asc' ? 'menor' : sortState(column) === 'desc' ? 'maior' : '';
-    return (
-      <>
-        <span className={`sort-mark sort-mark--${sortState(column)}`} aria-hidden="true" />
-        {word ? <span className="visually-hidden"> {word}</span> : null}
-      </>
+  const handleCsv = () => {
+    downloadCsv(
+      csvFilename(`estatisticas-${roundName}`.replace(/[^\w-]+/g, '-').toLowerCase()),
+      buildStatsCsv(ROUND_COLUMNS, filtered)
     );
   };
-
-  const applySort = (value) => {
-    const [column, dir] = value.split(':');
-    setSortBy(column);
-    setSortDir(dir);
-  };
-
-  const sorted = useMemo(() => {
-    const list = [...(rows || [])];
-    list.sort((a, b) => {
-      let va;
-      let vb;
-      if (sortBy === 'name') {
-        va = (a.name || '').toLowerCase();
-        vb = (b.name || '').toLowerCase();
-        return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
-      }
-      va = Number(a[sortBy]) || 0;
-      vb = Number(b[sortBy]) || 0;
-      return sortDir === 'asc' ? va - vb : vb - va;
-    });
-    return list;
-  }, [rows, sortBy, sortDir]);
-
-  if (!rows || rows.length === 0) {
-    return (
-      <p className="empty-message">
-        Nenhum jogador nos times desta rodada ainda. Forme times ou importe dados.
-      </p>
-    );
-  }
 
   return (
-    <div className="panel round-stats-panel">
-      <h2>Estatísticas da rodada</h2>
-      <p className="info-message">
-        Gols e assistências vêm das <strong>stats por partida</strong> (partidas finalizadas).{' '}
-        <strong>GK</strong> conta partidas em que o jogador foi goleiro externo.
-      </p>
-      <label className="stats-sort">
-        Ordenar por
-        <select
-          aria-label="Ordenar por"
-          value={`${sortBy}:${sortDir}`}
-          onChange={(e) => applySort(e.target.value)}
+    <div className="panel round-stats-panel" data-testid="round-stats-panel">
+      <div className="panel-header">
+        <div className="panel-title-group">
+          <span className="panel-kicker">Partidas finalizadas desta rodada</span>
+          <h2 className="panel-title">Estatísticas da rodada</h2>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={handleCsv}
+          disabled={filtered.length === 0}
+          data-testid="round-stats-csv"
         >
-          {COLUMNS.map((col) =>
-            col.key === 'name' ? (
-              <React.Fragment key={col.key}>
-                <option value={`${col.key}:asc`}>{col.label} (A–Z)</option>
-                <option value={`${col.key}:desc`}>{col.label} (Z–A)</option>
-              </React.Fragment>
-            ) : (
-              <React.Fragment key={col.key}>
-                <option value={`${col.key}:desc`}>{col.label} (maior primeiro)</option>
-                <option value={`${col.key}:asc`}>{col.label} (menor primeiro)</option>
-              </React.Fragment>
-            )
+          Baixar CSV
+        </button>
+      </div>
+      <StatsKpis
+        label="Resumo da rodada"
+        items={[
+          { label: 'Partidas finalizadas', value: finalizedMatches, testId: 'kpi-round-matches' },
+          { label: 'Gols', value: totalGoals, testId: 'kpi-round-goals' },
+          { label: 'Média por partida', value: average, testId: 'kpi-round-average' },
+          { label: 'Jogadores', value: allRows.length, testId: 'kpi-round-players' },
+        ]}
+      />
+      {allRows.length === 0 ? (
+        <p className="empty-message">
+          Nenhum jogador nos times desta rodada ainda. Forme times ou importe dados.
+        </p>
+      ) : (
+        <>
+          <div className="stats-filters">
+            <label className="field-label" htmlFor="round-player-filter">
+              Buscar jogador
+            </label>
+            <input
+              id="round-player-filter"
+              type="search"
+              className="input-text"
+              placeholder="Nome do jogador"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+            />
+          </div>
+          <p className="info-message subtle">
+            <strong>Pts</strong> = 3×V + E. Gols e assistências vêm das stats por partida;{' '}
+            <strong>GK</strong> conta partidas como goleiro externo.
+          </p>
+          {filtered.length === 0 ? (
+            <p className="empty-message">Nenhum jogador encontrado com esse nome.</p>
+          ) : (
+            <StatsTable
+              caption="Estatísticas da rodada"
+              columns={ROUND_COLUMNS}
+              rows={filtered}
+              rowKey={(row) => row.playerId}
+              initialSort={{ key: 'points', dir: 'desc' }}
+            />
           )}
-        </select>
-      </label>
-      <table className="stats-table stats-table-cards">
-        <thead>
-          <tr>
-            {COLUMNS.map((col) => (
-              <th
-                key={col.key}
-                className={col.key === 'name' ? 'sortable' : 'sortable stats-th-stat'}
-                onClick={() => handleSort(col.key)}
-              >
-                {col.label} {sortCue(col.key)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((row) => (
-            <tr key={row.playerId}>
-              <td className="stats-name">{row.name}</td>
-              <td data-label="Gols">{row.goals}</td>
-              <td data-label="Ass.">{row.assists}</td>
-              <td data-label="G.C.">{row.ownGoals}</td>
-              <td data-label="Partidas">{row.matches}</td>
-              <td data-label="GK">{row.goalkeeperMatches ?? 0}</td>
-              <td data-label="V">{row.wins}</td>
-              <td data-label="E">{row.draws}</td>
-              <td data-label="D">{row.losses}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+        </>
+      )}
     </div>
   );
 }

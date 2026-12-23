@@ -44,7 +44,7 @@ com IndexedDB como persistência local e BroadcastChannel para sincronização e
 |-----------|----------|----------------------------------------------|
 | id        | string   | UUID (keyPath)                               |
 | name      | string   | Nome do jogador                              |
-| status    | string   | `available` \| `in_field` \| `injured` \| `tired` |
+| status    | string   | `available` \| `in_field` \| `tired` (a versão 4 do banco converte `injured` antigo em `tired`) |
 | joinedAt  | string   | ISO timestamp de entrada na fila             |
 | goals     | number   | Quantidade de gols marcados (padrão: 0)      |
 | assists   | number   | Quantidade de assistências (padrão: 0)       |
@@ -143,7 +143,15 @@ com IndexedDB como persistência local e BroadcastChannel para sincronização e
 
 ### rebalanceTeams
 
-- **rebalanceTeams(roundId, { activeTeamsOnly }):** coleta jogadores dos times `in_field` (opcionalmente só não bloqueados), ordena times por `createdAt`, redistribui em round-robin e grava os elencos. A tela não chama esta função.
+- **rebalanceTeams(roundId, { activeTeamsOnly }):** coleta jogadores dos times `in_field` (opcionalmente só não bloqueados), ordena times por `createdAt`, ordena os jogadores pelo nível técnico global (G + A + 3V + E, `src/domain/skillLevel.js`), redistribui em round-robin e grava os elencos.
+
+### movePlayerInQueue(playerId, direction, orderedIds)
+
+Troca o `joinedAt` do jogador com o vizinho na lista visível (`up` | `down`). Nas pontas retorna `false`.
+
+### updateFinalizedMatchResult / updateQuickGoal
+
+Corrigem um jogo finalizado: resultado (recalcula `draw` e `winningTeamId`) e eventos de gol. Não mexem em times nem na fila.
 
 ### scheduleMatch / finalizeMatch
 
@@ -160,7 +168,7 @@ Valida elenco (jogador pertence ao time na partida), executa `validateMatchPlaye
 1. Abrir transação readwrite em [players, teams]
 2. Buscar jogador por ID
 3. Salvar status anterior
-4. Atualizar player.status = reason (injured | tired)
+4. Atualizar player.status = reason (só 'tired'; outro motivo lança erro)
 5. SE substitute === true E status anterior === 'in_field':
    a. Encontrar o time do jogador (buscar por status 'in_field')
    b. Abrir cursor no índice joinedAt (players)

@@ -1,6 +1,13 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
+
+vi.mock('../src/lib/supabaseClient.js', () => ({
+  supabase: null,
+  isSupabaseConfigured: () => false,
+  fetchEnabledProviders: async () => [],
+}));
+
 import App from '../src/App.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,7 +41,7 @@ describe('abertura', () => {
     sessionStorage.clear();
   });
 
-  it('abre direto na fila, sem senha e sem Sair', async () => {
+  it('sem Supabase abre direto na fila, sem senha e sem Sair', async () => {
     installMatchMedia();
     sessionStorage.clear();
     container = document.createElement('div');
@@ -50,6 +57,10 @@ describe('abertura', () => {
     );
     expect(sair).toBeUndefined();
     expect(container.querySelector('#login-user')).toBeNull();
+    expect(container.querySelector('[data-testid="sign-out-button"]')).toBeNull();
     expect(container.querySelector('[data-testid="tab-queue"]')).not.toBeNull();
+    expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="tab-queue"]').getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-testid="match-phase-label"]')?.textContent).toBe('Montagem');
   });
 });

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 
 /**
- * Exibe e renomeia a rodada ativa (sem criar novas).
- * Múltiplas rodadas só por import legado.
+ * Campos da rodada no cabeçalho: nome editável, data de criação só leitura
+ * e, com import legado de várias rodadas, o seletor da ativa.
  */
 export default function RoundSelector({ rounds, activeRoundId, onSelectRound, onRenameRound }) {
   const active = rounds.find((r) => r.id === activeRoundId);
@@ -18,58 +18,65 @@ export default function RoundSelector({ rounds, activeRoundId, onSelectRound, on
     onRenameRound(active.id, draft);
   };
 
-  const nameField = (
-    <div className="round-name-field">
-      <label htmlFor="round-name">Nome da rodada</label>
-      <input
-        id="round-name"
-        className="input-text"
-        data-testid="round-name-input"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-        }}
-      />
-      {active?.createdAt && (
-        <p className="info-message subtle">{new Date(active.createdAt).toLocaleString('pt-BR')}</p>
-      )}
-    </div>
-  );
-
-  if (rounds.length <= 1) {
+  if (!active) {
     return (
-      <div className="panel round-selector-panel" data-testid="round-panel">
-        <h2>Rodada</h2>
-        {active ? nameField : <p className="info-message">Carregando…</p>}
+      <div className="round-meta-bar" data-testid="round-panel">
+        <p className="header-loading">Carregando…</p>
       </div>
     );
   }
 
   return (
-    <div className="panel round-selector-panel" data-testid="round-panel">
-      <h2>Rodada</h2>
-      <div className="form-row">
-        <label htmlFor="roundSelect">Rodada ativa (import legado):</label>
-        <select
-          id="roundSelect"
-          data-testid="round-select"
-          className="input-text"
-          value={activeRoundId || ''}
-          onChange={(e) => onSelectRound(e.target.value)}
-        >
-          {rounds.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name} ({new Date(r.createdAt).toLocaleDateString('pt-BR')})
-            </option>
-          ))}
-        </select>
+    <div className="round-meta-bar" data-testid="round-panel">
+      {rounds.length > 1 && (
+        <div className="header-field">
+          <label className="header-field-label" htmlFor="roundSelect">
+            Rodada ativa
+          </label>
+          <select
+            id="roundSelect"
+            data-testid="round-select"
+            className="header-input"
+            value={activeRoundId || ''}
+            onChange={(e) => onSelectRound(e.target.value)}
+          >
+            {rounds.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name} ({new Date(r.createdAt).toLocaleDateString('pt-BR')})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="header-field header-field-name">
+        <label className="header-field-label" htmlFor="round-name">
+          Nome da rodada
+        </label>
+        <input
+          id="round-name"
+          className="header-input header-input-name"
+          data-testid="round-name-input"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
+        />
       </div>
-      {nameField}
+      {active.createdAt && (
+        <div className="header-field">
+          <span className="header-field-label" id="round-date-label">
+            Data
+          </span>
+          <span className="header-static" aria-labelledby="round-date-label" data-testid="round-date">
+            {new Date(active.createdAt).toLocaleDateString('pt-BR')}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

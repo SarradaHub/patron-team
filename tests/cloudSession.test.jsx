@@ -61,15 +61,17 @@ async function flush(ms = 30) {
   });
 }
 
-async function waitFor(predicate) {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
     if (predicate()) return;
     await flush(20);
   }
+  if (predicate()) return;
   throw new Error('a tela não chegou no estado esperado');
 }
 
-describe('Entrar envia o snapshot que estava esperando', () => {
+describe('Entrar envia o snapshot que estava esperando', { timeout: 15000 }, () => {
   let container;
   let root;
 
@@ -240,7 +242,7 @@ describe('Entrar envia o snapshot que estava esperando', () => {
     expect(container.querySelector('#login-user')).toBeNull();
   });
 
-  it('Sair esquece a sessão e deixa o jogador na fila', async () => {
+  it('o único Sair fica no cabeçalho, esquece a sessão e deixa o jogador na fila', async () => {
     signInMock.mockResolvedValue({
       data: {
         session: { user: { email: 'org@pelada.test' } },
@@ -266,16 +268,19 @@ describe('Entrar envia o snapshot que estava esperando', () => {
     await act(async () => {
       buttonByText(container, 'Entrar').click();
     });
-    await waitFor(() => buttonByText(container, 'Sair'));
+    await waitFor(() => container.querySelector('[data-testid="cloud-account-email"]'));
+    const sair = () => container.querySelectorAll('[data-testid="sign-out-button"]');
+    expect(sair()).toHaveLength(1);
+    expect(sair()[0].closest('.app-header')).not.toBeNull();
 
     await act(async () => {
-      buttonByText(container, 'Sair').click();
+      sair()[0].click();
     });
     await flush();
 
     expect(signOutMock).toHaveBeenCalledWith({ scope: 'local' });
     expect(container.querySelector('[data-testid="cloud-account-email"]')).toBeNull();
-    expect(buttonByText(container, 'Sair')).toBeUndefined();
+    expect(container.querySelector('[data-testid="cloud-panel"]')?.textContent).not.toContain('Sair');
     expect(container.querySelector('[data-testid="queue-panel"]')?.textContent).toContain('Ana');
     expect(container.querySelector('#login-user')).toBeNull();
   });

@@ -69,7 +69,7 @@ export default function EditScheduledMatchModal({
           <div className="edit-match-selects edit-match-grid-ab">
             <div>
               <label className="modal-form-label" htmlFor="edit-match-team-a">
-                Time A — esquerda (placar / stats)
+                Lado esquerdo (placar / stats)
               </label>
               <select
                 id="edit-match-team-a"
@@ -86,7 +86,7 @@ export default function EditScheduledMatchModal({
             </div>
             <div>
               <label className="modal-form-label" htmlFor="edit-match-team-b">
-                Time B — direita (placar / stats)
+                Lado direito (placar / stats)
               </label>
               <select
                 id="edit-match-team-b"

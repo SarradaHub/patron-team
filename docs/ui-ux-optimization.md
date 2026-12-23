@@ -1,3 +1,15 @@
+## Estado implementado (Sistema Compartilhado)
+
+O layout segue o protótipo do Sistema Compartilhado. Onde esta especificação diverge, vale o que está no app:
+
+- **Nuvem:** o primário é **Enviar estatísticas da rodada**. **Importar backup** é outline. **Baixar jogadores**, **Presença de hoje** e os demais utilitários ficam em `Mais opções da rodada` (`<details>`).
+- **Limpar cache local** saiu da Nuvem e fica no bloco recolhível **Manutenção**, junto de **Limpar referências**. O modal continua `alertdialog` com foco inicial em **Cancelar**.
+- **Sair** existe só no cabeçalho.
+- Histórico, Nuvem e Manutenção são blocos `<details>` no fim da aba Fila. A Nuvem abre sozinha quando o envio pede login.
+- **Formar times** é o primário do card Times; **Agendar próxima partida** é outline; **Rebalancear** é ghost.
+- O único indisponível é **Cansado**, num card próprio com **Liberar cansaço**.
+- No celular, o card de entrada rápida dá lugar à barra fixa `mobile-quick-add`, e o card da partida some quando não há partida agendada.
+
 ## 1. Hierarquia na rodada viva (placar vs. Adicionar)
 
 - **Diagnóstico:** Com a partida ativa, os botões sólidos de resultado (Time A, Time B, Empate) competem diretamente com o verde primário (`#1a7f37`) de **Adicionar**. Como a atenção visual é atraída por múltiplos blocos de alto contraste simultâneos, quem ainda está cadastrando jogadores atrasados na fila vê primeiro o placar e perde o ponto focal da tarefa atual.

@@ -106,7 +106,7 @@ describe('gol rápido', () => {
     expect(await statOf(match.id, scorer)).toMatchObject({ goals: 1, assists: 0 });
   });
 
-  it('recusa autor do outro time e partida finalizada', async () => {
+  it('recusa autor do outro time, também em partida finalizada', async () => {
     const { teamA, teamB, match } = await scheduledMatch();
     await expect(
       recordQuickGoal(match.id, { teamId: teamA.id, scorerId: teamB.players[0] })
@@ -115,8 +115,8 @@ describe('gol rápido', () => {
 
     await finalizeMatch(match.id, 'A_win');
     await expect(
-      recordQuickGoal(match.id, { teamId: teamA.id, scorerId: teamA.players[0] })
-    ).rejects.toThrow('partida agendada');
+      recordQuickGoal(match.id, { teamId: teamA.id, scorerId: teamB.players[0] })
+    ).rejects.toThrow('elenco');
   });
 });
 

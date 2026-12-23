@@ -74,7 +74,7 @@ When('I open global stats tab', async function () {
 });
 
 Then('I should see player stats table', async function () {
-  await expect(this.page.getByRole('heading', { name: 'Estatísticas de jogadores' })).toBeVisible();
+  await expect(this.page.getByRole('heading', { name: 'Estatísticas globais' })).toBeVisible();
 });
 
 When('I open round stats tab', async function () {
@@ -92,7 +92,11 @@ Then('I should see round statistics panel', async function () {
   ).toBeVisible();
 });
 
-When('I click Enviar backup', async function () {
+When('I click Enviar estatísticas da rodada', async function () {
+  const cloud = this.page.locator(appSelectors.queue.cloudDetails);
+  if (!(await cloud.evaluate((details) => details.open))) {
+    await cloud.locator('summary').click();
+  }
   await this.page.click(appSelectors.controls.exportButton);
 });
 

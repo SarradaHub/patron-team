@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import CloudPanel from '../src/components/CloudPanel.jsx';
+import MaintenancePanel from '../src/components/MaintenancePanel.jsx';
 import ConfirmDialog from '../src/components/ConfirmDialog.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -15,7 +16,7 @@ function pressKey(target, key) {
   return event;
 }
 
-describe('nuvem progressiva e limpar noite local', () => {
+describe('nuvem progressiva e limpar noite local na manutenção', () => {
   let container;
   let root;
 
@@ -30,22 +31,25 @@ describe('nuvem progressiva e limpar noite local', () => {
     document.body.style.overflow = '';
   });
 
-  function renderCloud(onClearLocalCache = () => {}) {
+  function renderCloud() {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
     act(() => {
-      root.render(
-        <CloudPanel
-          onExport={() => {}}
-          onImport={() => {}}
-          onClearLocalCache={onClearLocalCache}
-        />
-      );
+      root.render(<CloudPanel onExport={() => {}} onImport={() => {}} />);
     });
   }
 
-  it('mostra só backup no card e guarda as opções da rodada no details', () => {
+  function renderMaintenance(onClearLocalCache = () => {}) {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root.render(<MaintenancePanel onClearLocalCache={onClearLocalCache} />);
+    });
+  }
+
+  it('envio das estatísticas é o primário e as opções da rodada ficam no details', () => {
     renderCloud();
     const details = container.querySelector('[data-testid="cloud-more"]');
     expect(details.tagName).toBe('DETAILS');
@@ -54,12 +58,14 @@ describe('nuvem progressiva e limpar noite local', () => {
     for (const id of ['export-players-button', 'import-players-button', 'register-pelada-button']) {
       expect(details.contains(container.querySelector(`[data-testid="${id}"]`))).toBe(true);
     }
-    for (const id of ['export-data-button', 'import-data-button', 'clear-local-cache-button']) {
+    for (const id of ['export-data-button', 'import-data-button']) {
       expect(details.contains(container.querySelector(`[data-testid="${id}"]`))).toBe(false);
     }
-    expect(container.querySelector('[data-testid="export-data-button"]').textContent).toBe(
-      'Enviar backup'
-    );
+    const send = container.querySelector('[data-testid="export-data-button"]');
+    expect(send.textContent).toBe('Enviar estatísticas da rodada');
+    expect(send.className).toContain('btn-primary');
+    expect(container.querySelector('[data-testid="clear-local-cache-button"]')).toBeNull();
+    expect(byText(container, 'Sair')).toBeUndefined();
     expect(container.querySelector('[data-testid="import-data-button"]').textContent).toBe(
       'Importar backup'
     );
@@ -67,7 +73,7 @@ describe('nuvem progressiva e limpar noite local', () => {
 
   it('abre o modal destrutivo com foco em Cancelar e só limpa no clique', async () => {
     const onClear = vi.fn();
-    renderCloud(onClear);
+    renderMaintenance(onClear);
 
     await act(async () => {
       container.querySelector('[data-testid="clear-local-cache-button"]').click();
@@ -100,7 +106,7 @@ describe('nuvem progressiva e limpar noite local', () => {
 
   it('fecha com Escape sem limpar', async () => {
     const onClear = vi.fn();
-    renderCloud(onClear);
+    renderMaintenance(onClear);
     await act(async () => {
       container.querySelector('[data-testid="clear-local-cache-button"]').click();
     });

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import ModalFrame from './ModalFrame.jsx';
 
-export default function EditPlayerModal({ player, onClose, onSave, onDelete }) {
+export default function EditPlayerModal({ player, skill = null, onClose, onSave, onDelete }) {
   const [name, setName] = useState(player?.name ?? '');
   const [goalkeeperOnly, setGoalkeeperOnly] = useState(Boolean(player?.goalkeeperOnly));
   const [preferGoalkeeper, setPreferGoalkeeper] = useState(Boolean(player?.preferGoalkeeper));
@@ -26,6 +26,12 @@ export default function EditPlayerModal({ player, onClose, onSave, onDelete }) {
       <div className="modal-content match-stats-modal">
         <h3 id="edit-player-title">Editar jogador</h3>
         <p className="modal-sub">Altere o nome exibido na fila e nos times.</p>
+        {skill != null && (
+          <p className="player-skill-readout" data-testid="edit-player-skill">
+            Nível técnico <strong>{skill}</strong>
+            <span className="info-message subtle"> · G + A + 3×V + E nas estatísticas globais</span>
+          </p>
+        )}
         <form onSubmit={handleSubmit}>
           <label className="modal-form-label" htmlFor="edit-player-name">
             Nome

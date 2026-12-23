@@ -17,18 +17,30 @@ function PlayerOptions({ side, playerName, exclude }) {
   );
 }
 
-function QuickGoalSide({ matchId, side, playerName, onAddGoal, onRemoveGoal }) {
+function QuickGoalSide({ matchId, side, playerName, onAddGoal, onRemoveGoal, onUpdateGoal }) {
   const [scorerId, setScorerId] = useState('');
   const [assistId, setAssistId] = useState('');
+  const [editingEvent, setEditingEvent] = useState(null);
   const scorerSelectId = `quick-scorer-${matchId}-${side.key}`;
   const assistSelectId = `quick-assist-${matchId}-${side.key}`;
 
-  const handleAdd = async () => {
-    const saved = await onAddGoal(side.teamId, scorerId || null, assistId || null);
-    if (saved) {
-      setScorerId('');
-      setAssistId('');
-    }
+  const reset = () => {
+    setScorerId('');
+    setAssistId('');
+    setEditingEvent(null);
+  };
+
+  const handleSubmit = async () => {
+    const saved = editingEvent
+      ? await onUpdateGoal(editingEvent, scorerId || null, assistId || null)
+      : await onAddGoal(side.teamId, scorerId || null, assistId || null);
+    if (saved) reset();
+  };
+
+  const startEdit = (event) => {
+    setEditingEvent(event);
+    setScorerId(String(event.scorerId));
+    setAssistId(event.assistId ? String(event.assistId) : '');
   };
 
   return (
@@ -63,29 +75,52 @@ function QuickGoalSide({ matchId, side, playerName, onAddGoal, onRemoveGoal }) {
           <PlayerOptions side={side} playerName={playerName} exclude={scorerId} />
         </select>
       </label>
-      <button
-        type="button"
-        className={`btn btn-quick-goal btn-quick-goal--${side.key}`}
-        onClick={handleAdd}
-        data-testid={`quick-goal-add-${side.key}`}
-      >
-        + Gol {side.name}
-      </button>
+      <div className="quick-goal-actions">
+        <button
+          type="button"
+          className={`btn btn-quick-goal btn-quick-goal--${side.key}`}
+          onClick={handleSubmit}
+          data-testid={`quick-goal-add-${side.key}`}
+        >
+          {editingEvent ? 'Salvar gol' : `+ Gol ${side.name}`}
+        </button>
+        {editingEvent && (
+          <button type="button" className="btn btn-ghost" onClick={reset}>
+            Cancelar
+          </button>
+        )}
+      </div>
       {side.events.length > 0 && (
         <ul className="goal-event-list" aria-label={`Gols de ${side.name}`}>
           {side.events.map((event) => (
-            <li key={event.id} className="goal-event-item">
-              <span>
+            <li
+              key={event.id}
+              className={`goal-event-item${editingEvent?.id === event.id ? ' is-editing' : ''}`}
+            >
+              <span className="goal-event-text">
                 {playerName(event.scorerId)}
                 {event.assistId && (
                   <span className="goal-event-assist"> (assist. {playerName(event.assistId)})</span>
                 )}
               </span>
+              {onUpdateGoal && (
+                <button
+                  type="button"
+                  className="btn btn-ghost goal-event-edit"
+                  aria-label={`Editar gol de ${playerName(event.scorerId)}`}
+                  onClick={() => startEdit(event)}
+                >
+                  Editar
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-ghost goal-event-remove"
                 aria-label={`Remover gol de ${playerName(event.scorerId)}`}
-                onClick={() => onRemoveGoal(event)}
+                onClick={() => {
+                  if (editingEvent?.id === event.id) reset();
+                  onRemoveGoal(event);
+                }}
               >
                 ×
               </button>
@@ -98,9 +133,16 @@ function QuickGoalSide({ matchId, side, playerName, onAddGoal, onRemoveGoal }) {
 }
 
 /**
- * Placar da partida agendada com gol rápido por lado (autor obrigatório, assistência opcional).
+ * Placar com gol rápido por lado (autor obrigatório, assistência opcional) e edição dos eventos.
  */
-export default function QuickGoalBoard({ match, sides, playerName, onAddGoal, onRemoveGoal }) {
+export default function QuickGoalBoard({
+  match,
+  sides,
+  playerName,
+  onAddGoal,
+  onRemoveGoal,
+  onUpdateGoal,
+}) {
   return (
     <div className="scoreboard" data-testid="quick-goal-board">
       {sides.map((side) => (
@@ -111,6 +153,7 @@ export default function QuickGoalBoard({ match, sides, playerName, onAddGoal, on
           playerName={playerName}
           onAddGoal={onAddGoal}
           onRemoveGoal={onRemoveGoal}
+          onUpdateGoal={onUpdateGoal}
         />
       ))}
     </div>

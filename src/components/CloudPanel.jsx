@@ -4,8 +4,6 @@ import ConfirmDialog from './ConfirmDialog.jsx';
 
 const IMPORT_CONFIRM_MESSAGE =
   'Apagar todos os dados locais (fila, times, partidas)? Não afeta a nuvem. Exporte antes se precisar do backup.';
-const CLEAR_NIGHT_CONFIRM_MESSAGE =
-  'Isso apaga a fila, os times formados e os resultados desta rodada salvos apenas neste navegador. Se você não enviou um backup para a nuvem, esses dados serão perdidos.';
 
 function readJsonFile(event, onJson) {
   const file = event.target.files[0];
@@ -26,7 +24,7 @@ function readJsonFile(event, onJson) {
 }
 
 /**
- * Nuvem / Restore (área `cloud` do grid): backup em destaque, extras da rodada no details.
+ * Nuvem, Backup e Restore: envio das estatísticas em destaque, restore e extras da rodada no details.
  */
 export default function CloudPanel({
   onExport,
@@ -38,35 +36,32 @@ export default function CloudPanel({
   loginError = '',
   cloudEmail = null,
   onCloudSignIn,
-  onCloudSignOut,
-  onClearLocalCache,
 }) {
   const [loginUser, setLoginUser] = useState('');
   const [loginPass, setLoginPass] = useState('');
-  const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false);
   const [pendingImport, setPendingImport] = useState(null);
   const fileInputRef = useRef(null);
   const rosterInputRef = useRef(null);
 
   return (
-    <section className="panel area-cloud cloud-panel" data-testid="cloud-panel" aria-labelledby="cloud-heading">
-      <h2 id="cloud-heading">Nuvem / Restore</h2>
+    <div className="cloud-panel" data-testid="cloud-panel">
+      <p className="info-message">
+        Envia para o Supabase a pelada deste aparelho: jogadores, times, partidas e as estatísticas
+        da rodada.
+      </p>
       {cloudEmail ? (
         <p className="cloud-account">
-          <span data-testid="cloud-account-email">{cloudEmail}</span>
-          <button type="button" className="btn btn-outline btn-sm" onClick={onCloudSignOut}>
-            Sair
-          </button>
+          Conectado como <span data-testid="cloud-account-email">{cloudEmail}</span>
         </p>
       ) : null}
       <div className="backup-buttons">
         <button
           type="button"
           onClick={onExport}
-          className="btn btn-outline"
+          className="btn btn-primary"
           data-testid="export-data-button"
         >
-          Enviar backup
+          Enviar estatísticas da rodada
         </button>
         <button
           type="button"
@@ -120,18 +115,6 @@ export default function CloudPanel({
         style={{ display: 'none' }}
         onChange={(event) => readJsonFile(event, (json) => onImportPlayers?.(json))}
       />
-      <hr className="cloud-divider" />
-      <button
-        type="button"
-        onClick={() => setShowClearCacheConfirm(true)}
-        className="btn btn-ghost btn-ghost-danger"
-        data-testid="clear-local-cache-button"
-      >
-        Limpar cache local
-      </button>
-      <p className="info-message subtle">
-        Remove dados do navegador (IndexedDB). Não apaga o backup enviado para a nuvem.
-      </p>
       {loginOpen && !cloudEmail ? (
         <form
           className="cloud-login"
@@ -187,20 +170,6 @@ export default function CloudPanel({
           }}
         />
       )}
-      {showClearCacheConfirm && (
-        <ConfirmDialog
-          title="Limpar noite local?"
-          message={CLEAR_NIGHT_CONFIRM_MESSAGE}
-          confirmLabel="Limpar noite local"
-          cancelLabel="Cancelar"
-          destructive
-          onCancel={() => setShowClearCacheConfirm(false)}
-          onConfirm={() => {
-            setShowClearCacheConfirm(false);
-            onClearLocalCache?.();
-          }}
-        />
-      )}
-    </section>
+    </div>
   );
 }

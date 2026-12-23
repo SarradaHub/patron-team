@@ -1,63 +1,53 @@
 import React, { useMemo } from 'react';
+import QueueMoveButtons from './QueueMoveButtons.jsx';
 
-/**
- * QueueList — Fila FIFO (joinedAt). Status: em campo, próximo (time waiting), disponível, etc.
- *
- * @param {object} props
- * @param {Array} props.players
- * @param {function} props.onRemove — cansado fora de campo
- * @param {function} [props.onFieldTired] — cansado em campo, pede quem entra
- * @param {function} [props.onSubstitute] — troca de escalação
- * @param {Set<string>} [props.rosterPlayerIds]
- * @param {function} [props.onRestore] — lesionado/cansado → disponível (fim da fila)
- * @param {function} [props.onEditPlayer] — abre edição do nome do jogador
- * @param {function} [props.onDeletePlayer] — exclui o jogador (o caller confirma)
- * @param {object[]} [props.waitingTeams] — times `waiting` da rodada, já ordenados (ex.: sortWaitingTeamsForRound)
- */
+const STATUS_CLASS = {
+  available: 'status-available',
+  in_field: 'status-in-field',
+  tired: 'status-tired',
+};
+
+const BADGE_CLASS = {
+  in_field: 'badge-positive',
+  tired: 'badge-warning',
+};
+
 function PlayerRow({
   player,
   index,
+  total,
   statusText,
-  statusClass,
+  skill,
   onRemove,
   onFieldTired,
   onSubstitute,
   onRoster = false,
-  onRestore,
   onEditPlayer,
   onDeletePlayer,
+  onMove,
 }) {
-  const sc = statusClass[player.status] || '';
+  const waiting = statusText.startsWith('Próximo');
+  const badgeClass = BADGE_CLASS[player.status] || (waiting ? 'badge-info' : 'badge-neutral');
+  const benchActive = player.status !== 'in_field' && player.status !== 'tired';
 
   return (
-    <li className={`player-item ${sc}`}>
+    <li className={`player-item ${STATUS_CLASS[player.status] || ''}`}>
       <span className="player-position">#{index + 1}</span>
-      <span className="player-name">{player.name || '—'}</span>
-      <span className="player-status">{statusText(player)}</span>
-      {(onEditPlayer || onDeletePlayer) && (
-        <div className="player-actions player-actions-edit">
-          {onEditPlayer && (
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={() => onEditPlayer(player)}
-              aria-label={`Editar jogador ${player.name || ''}`.trim()}
-            >
-              Editar
-            </button>
-          )}
-          {onDeletePlayer && (
-            <button
-              type="button"
-              className="btn btn-outline btn-sm btn-danger-outline"
-              onClick={() => onDeletePlayer(player.id)}
-              aria-label={`Excluir jogador ${player.name || ''}`.trim()}
-            >
-              Excluir
-            </button>
-          )}
-        </div>
-      )}
+      <span className="player-main">
+        <span className="player-name">{player.name || '—'}</span>
+        {skill != null && (
+          <span className="player-skill" title="Nível técnico: G + A + 3×V + E (global)">
+            Nível {skill}
+          </span>
+        )}
+      </span>
+      <span className={`badge ${badgeClass} player-status`}>{statusText}</span>
+      <QueueMoveButtons
+        name={player.name}
+        isFirst={index === 0}
+        isLast={index === total - 1}
+        onMove={onMove ? (direction) => onMove(player, direction) : null}
+      />
       {player.status === 'in_field' && (
         <div className="player-actions">
           <button
@@ -80,7 +70,7 @@ function PlayerRow({
           </button>
         </div>
       )}
-      {player.status !== 'in_field' && player.status !== 'injured' && player.status !== 'tired' && (
+      {benchActive && (
         <div className="player-actions player-actions-bench">
           <button
             type="button"
@@ -104,76 +94,69 @@ function PlayerRow({
           )}
         </div>
       )}
-      {(player.status === 'tired' || player.status === 'injured') && onRestore && (
-        <div className="player-actions player-actions-restore">
-          <button
-            type="button"
-            className="btn btn-outline btn-sm btn-queue-restore"
-            onClick={() => onRestore(player.id)}
-            title={
-              player.status === 'tired'
-                ? 'Liberar cansaço — volta como disponível no fim da fila'
-                : 'Liberar lesão — volta como disponível no fim da fila'
-            }
-          >
-            {player.status === 'tired' ? 'Liberar cansaço' : 'Liberar lesão'}
-          </button>
+      {(onEditPlayer || onDeletePlayer) && (
+        <div className="player-actions player-actions-edit">
+          {onEditPlayer && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onEditPlayer(player)}
+              aria-label={`Editar jogador ${player.name || ''}`.trim()}
+            >
+              Editar
+            </button>
+          )}
+          {onDeletePlayer && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-danger-text"
+              onClick={() => onDeletePlayer(player.id)}
+              aria-label={`Excluir jogador ${player.name || ''}`.trim()}
+            >
+              Excluir
+            </button>
+          )}
         </div>
       )}
     </li>
   );
 }
 
+/**
+ * Fila de linha em ordem de chegada (joinedAt): setas reordenam, Cansado/Sub agem no jogador.
+ */
 export default function QueueList({
   players,
   onRemove,
   onFieldTired,
   onSubstitute,
   rosterPlayerIds,
-  onRestore,
   onEditPlayer,
   onDeletePlayer,
+  onMove,
+  skillById = null,
   waitingTeams = [],
 }) {
   const waitingNumberByPlayerId = useMemo(() => {
     const m = new Map();
     waitingTeams.forEach((team, idx) => {
-      const n = idx + 1;
-      for (const pid of team.players || []) {
-        m.set(pid, n);
-      }
+      for (const pid of team.players || []) m.set(pid, idx + 1);
     });
     return m;
   }, [waitingTeams]);
 
   const statusText = (player) => {
-    switch (player.status) {
-      case 'in_field':
-        return 'Em campo';
-      case 'injured':
-        return 'Lesionado';
-      case 'tired':
-        return 'Cansado';
-      default: {
-        const n = waitingNumberByPlayerId.get(player.id);
-        if (n != null) return `Próximo nº ${n}`;
-        return 'Disponível';
-      }
-    }
-  };
-
-  const statusClass = {
-    available: 'status-available',
-    in_field: 'status-in-field',
-    injured: 'status-injured',
-    tired: 'status-tired',
+    if (player.status === 'in_field') return 'Em campo';
+    if (player.status === 'tired') return 'Cansado';
+    const n = waitingNumberByPlayerId.get(player.id);
+    return n != null ? `Próximo nº ${n}` : 'Disponível';
   };
 
   return (
-    <div className="panel queue-panel" data-testid="queue-panel">
-      <h2>Fila de Jogadores ({players.length})</h2>
+    <div className="queue-list-block" data-testid="queue-panel">
+      <h3 className="subpanel-title">Fila de linha ({players.length})</h3>
       {players.length === 0 ? (
-        <p className="empty-message">Nenhum jogador na fila. Adicione jogadores em Controles.</p>
+        <p className="empty-message">Nenhum jogador na fila. Use a entrada rápida para adicionar.</p>
       ) : (
         <ul className="player-list">
           {players.map((player, index) => (
@@ -181,15 +164,16 @@ export default function QueueList({
               key={player.id}
               player={player}
               index={index}
-              statusText={statusText}
-              statusClass={statusClass}
+              total={players.length}
+              statusText={statusText(player)}
+              skill={skillById ? skillById.get(String(player.id)) || 0 : null}
               onRemove={onRemove}
               onFieldTired={onFieldTired}
               onSubstitute={onSubstitute}
               onRoster={rosterPlayerIds?.has(player.id)}
-              onRestore={onRestore}
               onEditPlayer={onEditPlayer}
               onDeletePlayer={onDeletePlayer}
+              onMove={onMove}
             />
           ))}
         </ul>
