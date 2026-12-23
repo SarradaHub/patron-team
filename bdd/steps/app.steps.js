@@ -95,7 +95,7 @@ Then('I should see round statistics panel', async function () {
 When('I click Enviar estatísticas da rodada', async function () {
   const cloud = this.page.locator(appSelectors.queue.cloudDetails);
   if (!(await cloud.evaluate((details) => details.open))) {
-    await cloud.locator('summary').click();
+    await cloud.locator(':scope > summary').click();
   }
   await this.page.click(appSelectors.controls.exportButton);
 });
