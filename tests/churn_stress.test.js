@@ -1,5 +1,5 @@
 /**
- * Churn stress: frequent tired/injured + substitution during match loop.
+ * Churn stress: frequent tired + substitution during match loop.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
@@ -27,7 +27,7 @@ beforeEach(async () => {
 });
 
 describe('stress: churn', () => {
-  it('alterna fadiga/lesão e substituição a cada 2 partidas durante 25 jogos', async () => {
+  it('alterna cansaço e substituição a cada 2 partidas durante 25 jogos', async () => {
     await ensureDefaultActiveRound();
     const rid = await getActiveRoundId();
     const teamSize = 5;
@@ -61,7 +61,7 @@ describe('stress: churn', () => {
           inf = after.filter((t) => t.status === 'in_field');
         }
 
-        const reason = m % 4 === 0 ? 'injured' : 'tired';
+        const reason = 'tired';
         const players = await getPlayers(false);
         const victim =
           players.find((p) => p.status === 'in_field' && !churned.has(p.id)) ||

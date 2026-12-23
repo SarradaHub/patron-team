@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import toast, { Toaster } from 'react-hot-toast';
+import toast, { Toaster, useToasterStore } from 'react-hot-toast';
+import useMediaQuery from './hooks/useMediaQuery.js';
 import {
   addPlayer,
   formAllTeamsPossible,
@@ -28,7 +29,7 @@ import {
   updateRoundName,
   suggestNextMatchForRound,
   loadNightSnapshot,
-  listPreWaitingTeamIds,
+  getDrawTiebreakerMode,
   runDatastoreMaintenance,
   toggleTeamBlocked,
   rebalanceTeams,
@@ -37,6 +38,9 @@ import {
   clearScheduledMatchCountdown,
   recordQuickGoal,
   removeQuickGoal,
+  updateQuickGoal,
+  updateFinalizedMatchResult,
+  movePlayerInQueue,
   restoreNightSnapshot,
   getMatchScoresForRound,
 } from './api/indexeddb.js';
@@ -53,15 +57,21 @@ import { findPlayerByName } from './domain/playerSearch.js';
 import { supabase } from './lib/supabaseClient.js';
 import { clearLocalAppCache } from './api/localDataClear.js';
 import { sortWaitingTeamsForRound } from './domain/waitingQueueOrder.js';
-import { buildTeamLabelById, labelMatchSide } from './domain/teamLabels.js';
+import { buildTeamLabelById, labelMatchSide, matchSideName } from './domain/teamLabels.js';
 import { matchPhase } from './domain/matchPhase.js';
+import { skillByPlayerId } from './domain/skillLevel.js';
+import { sortPlayersByQueueOrder } from './domain/queueOrder.js';
 import QueueList from './components/QueueList.jsx';
 import WaitingTeamsList from './components/WaitingTeamsList.jsx';
 import GoalkeeperQueuePanel from './components/GoalkeeperQueuePanel.jsx';
 import TeamCard from './components/TeamCard.jsx';
 import MatchHistory from './components/MatchHistory.jsx';
 import Controls from './components/Controls.jsx';
-import RoundSelector from './components/RoundSelector.jsx';
+import AppHeader from './components/AppHeader.jsx';
+import TeamsToolbar from './components/TeamsToolbar.jsx';
+import CurrentMatchCard from './components/CurrentMatchCard.jsx';
+import Disclosure from './components/Disclosure.jsx';
+import MaintenancePanel from './components/MaintenancePanel.jsx';
 import RoundStatistics from './components/RoundStatistics.jsx';
 import PlayerStats from './components/PlayerStats.jsx';
 import MatchStatsModal from './components/MatchStatsModal.jsx';
@@ -71,7 +81,6 @@ import EditTeamModal from './components/EditTeamModal.jsx';
 import EditScheduledMatchModal from './components/EditScheduledMatchModal.jsx';
 import SubstitutePicker from './components/SubstitutePicker.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
-import ThemeToggle from './components/ThemeToggle.jsx';
 import MatchTimerStrip from './components/MatchTimerStrip.jsx';
 import CloudPanel from './components/CloudPanel.jsx';
 import MobileQuickAdd from './components/MobileQuickAdd.jsx';
@@ -98,6 +107,8 @@ const EMPTY_NIGHT = {
 
 const UNDO_TOAST_MS = 6000;
 
+const MAX_VISIBLE_TOASTS = 3;
+
 const TOAST_OPTIONS = {
   className: 'app-toast',
   duration: 4000,
@@ -109,6 +120,14 @@ const TOAST_OPTIONS = {
 };
 
 export default function App() {
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const { toasts } = useToasterStore();
+  useEffect(() => {
+    toasts
+      .filter((t) => t.visible)
+      .slice(MAX_VISIBLE_TOASTS)
+      .forEach((t) => toast.dismiss(t.id));
+  }, [toasts]);
   const [night, setNight] = useState(EMPTY_NIGHT);
   const {
     players,
@@ -123,7 +142,7 @@ export default function App() {
   const [statsModalMatch, setStatsModalMatch] = useState(null);
   const [activeTab, setActiveTab] = useState('queue');
   const [teamSize, setTeamSize] = useState(5);
-  const [drawTiebreakerMatch, setDrawTiebreakerMatch] = useState(null);
+  const [drawTiebreaker, setDrawTiebreaker] = useState(null);
   const [editPlayer, setEditPlayer] = useState(null);
   const [replacementRequest, setReplacementRequest] = useState(null);
   const [pendingConfirm, setPendingConfirm] = useState(null);
@@ -296,6 +315,7 @@ export default function App() {
           wins: statRow.wins || 0,
           draws: statRow.draws || 0,
           losses: statRow.losses || 0,
+          matches: statRow.matches || 0,
         };
       }),
     [players, globalStatsByPlayerId]
@@ -326,9 +346,15 @@ export default function App() {
       .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
       .map((m) => ({
         id: m.id,
-        label: `${labelMatchSide(m.teamA, 'A', teamById)} × ${labelMatchSide(m.teamB, 'B', teamById)}`,
+        label: `${labelMatchSide(m.teamA, 'A', teamById, m, teamLabelById)} × ${labelMatchSide(
+          m.teamB,
+          'B',
+          teamById,
+          m,
+          teamLabelById
+        )}`,
       }));
-  }, [matches, activeRoundId, teamById]);
+  }, [matches, activeRoundId, teamById, teamLabelById]);
 
   const timerTargetMatch = useMemo(() => {
     if (!timerTargetMatchId) return null;
@@ -337,20 +363,16 @@ export default function App() {
     );
   }, [matches, timerTargetMatchId]);
 
-  const playerFilaNumberById = useMemo(() => {
-    const list = players.filter((p) => !p.goalkeeperOnly);
-    return Object.fromEntries(list.map((p, i) => [p.id, i + 1]));
-  }, [players]);
-
-  const unavailableSummary = useMemo(() => {
-    let injured = 0;
-    let tired = 0;
-    for (const p of players) {
-      if (p.status === 'injured') injured += 1;
-      else if (p.status === 'tired') tired += 1;
-    }
-    return { injured, tired, total: injured + tired };
-  }, [players]);
+  const linePlayers = useMemo(
+    () => sortPlayersByQueueOrder(players.filter((p) => !p.goalkeeperOnly)),
+    [players]
+  );
+  const playerFilaNumberById = useMemo(
+    () => Object.fromEntries(linePlayers.map((p, i) => [p.id, i + 1])),
+    [linePlayers]
+  );
+  const skillById = useMemo(() => skillByPlayerId(globalStatsRows), [globalStatsRows]);
+  const tiredPlayers = useMemo(() => linePlayers.filter((p) => p.status === 'tired'), [linePlayers]);
 
   const linePlayersWithoutTeam = useMemo(() => {
     if (!activeRoundId) return 0;
@@ -363,7 +385,7 @@ export default function App() {
     let n = 0;
     for (const p of players) {
       if (p.goalkeeperOnly) continue;
-      if (p.status === 'injured' || p.status === 'tired') continue;
+      if (p.status === 'tired') continue;
       if (!onRoster.has(p.id)) n += 1;
     }
     return n;
@@ -488,6 +510,33 @@ export default function App() {
     }
   };
 
+  const handleUpdateQuickGoal = async (match, event, { scorerId, assistId }) => {
+    if (!scorerId) {
+      toast.error('Selecione quem marcou o gol.');
+      return false;
+    }
+    try {
+      const saved = await updateQuickGoal(match.id, event.id, { scorerId, assistId });
+      toast.success(`Gol corrigido: ${playerNameById(saved.scorerId)}.`);
+      await refreshData();
+      return true;
+    } catch (err) {
+      toast.error(`Erro: ${err.message}`);
+      return false;
+    }
+  };
+
+  const handleCorrectResult = async (match, result) => {
+    if (match.result === result) return;
+    try {
+      await updateFinalizedMatchResult(match.id, result);
+      toast.success(`Resultado corrigido: ${resultToastText(match, result, matchScores[match.id])}.`);
+      await refreshData();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
   const handleFormTeam = async (size) => {
     if (!activeRoundId) return;
     try {
@@ -523,10 +572,7 @@ export default function App() {
   const resultToastText = (match, result, score = { scoreA: 0, scoreB: 0 }) => {
     const placar = `(${score.scoreA}×${score.scoreB})`;
     if (result === 'draw') return `Empate registrado ${placar}`;
-    const winnerId = result === 'A_win' ? match.teamA : match.teamB;
-    const winner =
-      teams.find((t) => t.id === winnerId)?.displayName?.trim() ||
-      (result === 'A_win' ? 'Time A' : 'Time B');
+    const winner = matchSideName(match, result === 'A_win' ? 'A' : 'B', teamById, teamLabelById);
     return `Vitória: ${winner} ${placar}`;
   };
 
@@ -586,9 +632,9 @@ export default function App() {
   const handleRequestDraw = async (match) => {
     if (!activeRoundId) return;
     try {
-      const pre = await listPreWaitingTeamIds(activeRoundId, teamSize);
-      if (pre.length === 1) {
-        setDrawTiebreakerMatch(match);
+      const mode = await getDrawTiebreakerMode(activeRoundId, teamSize);
+      if (mode) {
+        setDrawTiebreaker({ match, mode });
         return;
       }
       await handleFinalizeScheduled(match.id, 'draw');
@@ -598,14 +644,14 @@ export default function App() {
   };
 
   const handleTiebreakerPick = async (winnerTeamId) => {
-    if (!drawTiebreakerMatch) return;
+    if (!drawTiebreaker) return;
     try {
-      const saved = await finalizeMatch(drawTiebreakerMatch.id, 'draw', {
+      const saved = await finalizeMatch(drawTiebreaker.match.id, 'draw', {
         teamSize,
         tiebreakerWinnerTeamId: winnerTeamId,
       });
       toastFinalized(saved);
-      setDrawTiebreakerMatch(null);
+      setDrawTiebreaker(null);
       await refreshData();
     } catch (err) {
       toast.error(err.message);
@@ -621,10 +667,11 @@ export default function App() {
         activeRoundId,
         teamSize
       );
-      const msg = substituted
-        ? `${reason === 'injured' ? 'Lesão' : 'Cansado'} registrado — substituto entrou a partir do próximo time na fila.`
-        : `Jogador marcado como ${reason === 'injured' ? 'lesionado' : 'cansado'}.`;
-      toast.success(msg);
+      toast.success(
+        substituted
+          ? 'Cansado registrado — substituto entrou a partir do próximo time na fila.'
+          : 'Jogador marcado como cansado.'
+      );
       await refreshData();
     } catch (err) {
       toast.error(`Erro: ${err.message}`);
@@ -638,7 +685,7 @@ export default function App() {
         (item.players || []).some((id) => String(id) === String(player.id))
     );
     const onTeam = new Set((team?.players || []).map((id) => String(id)));
-    return players.filter(
+    return linePlayers.filter(
       (candidate) =>
         String(candidate.id) !== String(player.id) &&
         !candidate.goalkeeperOnly &&
@@ -679,6 +726,15 @@ export default function App() {
       await refreshData();
     } catch (err) {
       toast.error(err.message);
+    }
+  };
+
+  const handleMovePlayer = async (player, direction, orderedIds = linePlayers.map((p) => p.id)) => {
+    try {
+      await movePlayerInQueue(player.id, direction, orderedIds);
+      await refreshData();
+    } catch (err) {
+      toast.error(`Erro: ${err.message}`);
     }
   };
 
@@ -926,7 +982,7 @@ export default function App() {
     }
   };
 
-  const handleCloudSignOut = async () => {
+  const handleSignOut = async () => {
     if (supabase) {
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) {
@@ -1033,6 +1089,9 @@ export default function App() {
   const scheduledInRound = matches.filter(
     (m) => m.status === 'scheduled' && m.roundId === activeRoundId
   );
+  const finalizedMatches = matches.filter(
+    (m) => m.status === 'finalized' && m.roundId === activeRoundId
+  );
   const sideMatch =
     scheduledInRound.find((m) => m.id === timerTargetMatchId) || scheduledInRound[0] || null;
   const sideByTeamId = {};
@@ -1040,241 +1099,320 @@ export default function App() {
   if (sideMatch?.teamB) sideByTeamId[sideMatch.teamB] = 'b';
 
   const phase = matchPhase(matches, activeRoundId, clockNow);
-  const linePlayers = players.filter((p) => !p.goalkeeperOnly);
-  const finalizedInRound = matches.filter(
-    (m) => m.status === 'finalized' && m.roundId === activeRoundId
-  ).length;
-  const matchAreaIdle = !matches.some((m) => m.roundId === activeRoundId);
+  const activeRound = rounds.find((r) => r.id === activeRoundId);
+  const rebalanceReady = teamsInField.filter((t) => !t.isBlocked).length >= 2;
   const tabs = [
     { id: 'queue', label: 'Fila e partidas', count: linePlayers.length },
-    { id: 'round', label: 'Estatísticas da rodada', count: finalizedInRound },
+    { id: 'round', label: 'Estatísticas da rodada', count: finalizedMatches.length },
     { id: 'global', label: 'Estatísticas globais', count: playersForGlobalStats.length },
   ];
+
+  const matchListProps = {
+    teams,
+    teamLabelById,
+    matchScores,
+    players,
+    onEditStats: (m) => setStatsModalMatch(m),
+    onDeleteMatch: handleDeleteMatch,
+    onQuickGoal: handleQuickGoal,
+    onRemoveQuickGoal: handleRemoveQuickGoal,
+    onUpdateQuickGoal: handleUpdateQuickGoal,
+  };
+
+  const openTeamEditor = (team, label) => {
+    setEditTeam(team);
+    setEditTeamDefaultLabel(label);
+  };
+
+  const askRebalance = () =>
+    setPendingConfirm({
+      title: 'Rebalancear',
+      message:
+        'Redistribuir os jogadores dos times em campo não bloqueados pelo nível técnico (G + A + 3×V + E)?',
+      run: async () => {
+        await rebalanceTeams(activeRoundId);
+        toast.success('Times rebalanceados pelo nível técnico.');
+        await refreshData();
+      },
+    });
+
+  const handleTabKeyDown = (event, index) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = tabs[(index + step + tabs.length) % tabs.length];
+    setActiveTab(next.id);
+    document.getElementById(`tab-${next.id}`)?.focus();
+  };
 
   return (
     <div className="app-container" data-match-phase={phase}>
       <Toaster
-        position="top-right"
+        position={isDesktop ? 'bottom-left' : 'top-center'}
         containerClassName="app-toaster"
         toastOptions={TOAST_OPTIONS}
       />
 
-      <div className="app-top-bar">
-        <ThemeToggle />
-      </div>
-
-      <RoundSelector
+      <AppHeader
+        matchPhase={phase}
         rounds={rounds}
         activeRoundId={activeRoundId}
         onSelectRound={handleSelectRound}
         onRenameRound={handleRenameRound}
+        onSignOut={supabase ? handleSignOut : null}
       />
 
-      <nav className="app-tabs">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            data-testid={`tab-${tab.id}`}
-            className={`tab-btn ${activeTab === tab.id ? 'tab-active' : ''}`}
-            aria-current={activeTab === tab.id ? 'page' : undefined}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}{' '}
-            <span className="tab-badge" data-testid={`tab-badge-${tab.id}`}>
-              {tab.count}
-            </span>
-          </button>
-        ))}
+      <nav className="tabs-bar" aria-label="Seções">
+        <div className="tabs-inner" role="tablist">
+          {tabs.map((tab, index) => (
+            <button
+              key={tab.id}
+              id={`tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              aria-controls="app-tabpanel"
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              data-testid={`tab-${tab.id}`}
+              className={`tab-btn${activeTab === tab.id ? ' tab-active' : ''}`}
+              onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+            >
+              <span className="tab-label">{tab.label}</span>
+              <span className="tab-badge" data-testid={`tab-badge-${tab.id}`}>
+                {tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
       </nav>
 
-      {activeTab === 'queue' ? (
-        <main className="app-main operational-grid">
-          <Controls
-            {...playerPickerProps}
-            onFormTeam={handleFormTeam}
-            onScheduleNext={handleScheduleNext}
-            onRunMaintenance={handleRunMaintenance}
-            activeRoundId={activeRoundId}
-            matchPhase={phase}
-            formTeamsReady={linePlayersWithoutTeam >= teamSize}
-            hasScheduledMatch={timerMatchOptions.length > 0}
-            teamSize={teamSize}
-            onTeamSizeChange={setTeamSize}
-          />
-          <MatchTimerStrip
-            activeRoundId={activeRoundId}
-            timerMatchOptions={timerMatchOptions}
-            timerTargetMatchId={timerTargetMatchId}
-            onTimerMatchChange={handleTimerMatchPick}
-            timerTargetMatch={timerTargetMatch}
-            clockNow={clockNow}
-            onTimerPresetStart={handleTimerPresetStart}
-            onTimerSetDuration={handleSetMatchTimerDuration}
-            onTimerStart={handleStartMatchCountdown}
-            onTimerClear={handleClearMatchCountdown}
-          />
-          <div className={`area-match${matchAreaIdle ? ' is-idle' : ''}`}>
-            <MatchHistory
-              matches={matches}
-              teams={teams}
-              teamLabelById={teamLabelById}
-              matchScores={matchScores}
-              onEditStats={(m) => setStatsModalMatch(m)}
+      <div id="app-tabpanel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
+        {activeTab === 'queue' ? (
+          <main className="app-main operational-grid">
+            <MatchTimerStrip
+              activeRoundId={activeRoundId}
+              timerMatchOptions={timerMatchOptions}
+              timerTargetMatchId={timerTargetMatchId}
+              onTimerMatchChange={handleTimerMatchPick}
+              timerTargetMatch={timerTargetMatch}
+              clockNow={clockNow}
+              onTimerPresetStart={handleTimerPresetStart}
+              onTimerSetDuration={handleSetMatchTimerDuration}
+              onTimerStart={handleStartMatchCountdown}
+              onTimerClear={handleClearMatchCountdown}
+            />
+
+            <CurrentMatchCard
+              scheduledMatches={scheduledInRound}
+              canAct={Boolean(activeRoundId)}
+              canSchedule
+              onFormTeam={() => handleFormTeam(teamSize)}
+              onScheduleNext={handleScheduleNext}
               onEditScheduledMatch={(m) => setEditMatch(m)}
-              onDeleteMatch={handleDeleteMatch}
-              players={players}
-              onQuickGoal={handleQuickGoal}
-              onRemoveQuickGoal={handleRemoveQuickGoal}
               onFinalizeResult={(match, result) => {
                 if (result === 'draw') handleRequestDraw(match);
                 else handleFinalizeScheduled(match.id, result);
               }}
+              {...matchListProps}
             />
-          </div>
-          <div className="area-queue">
-            <div
-              className="panel unavailable-summary"
+
+            <Controls {...playerPickerProps} activeRoundId={activeRoundId} />
+
+            <section className="panel area-teams teams-card" aria-labelledby="teams-heading">
+              <div className="panel-header">
+                <div className="panel-title-group">
+                  <span className="panel-kicker">Em campo e próximos</span>
+                  <h2 id="teams-heading" className="panel-title">
+                    Times
+                  </h2>
+                </div>
+              </div>
+              <TeamsToolbar
+                teamSize={teamSize}
+                onTeamSizeChange={setTeamSize}
+                onFormTeam={handleFormTeam}
+                onScheduleNext={handleScheduleNext}
+                onRebalance={askRebalance}
+                canAct={Boolean(activeRoundId)}
+                hasScheduledMatch={timerMatchOptions.length > 0}
+                canRebalance={rebalanceReady}
+              />
+              {linePlayersWithoutTeam > 0 && linePlayersWithoutTeam < teamSize && (
+                <p className="info-message subtle">
+                  {linePlayersWithoutTeam} jogador(es) sem time — faltam{' '}
+                  {teamSize - linePlayersWithoutTeam} para formar outro.
+                </p>
+              )}
+              <div className="teams-in-field-panel" data-testid="teams-in-field-panel">
+                <h2 className="subpanel-title">Times em campo ({teamsInField.length})</h2>
+                {teamsInField.length === 0 ? (
+                  <p className="empty-message">Nenhum time em campo. Use Formar times.</p>
+                ) : (
+                  <div className="teams-grid teams-grid-in-field">
+                    {teamsInField.map((team) => (
+                      <TeamCard
+                        key={team.id}
+                        team={team}
+                        allPlayers={players}
+                        playerFilaNumberById={playerFilaNumberById}
+                        label={teamLabelById[team.id] || 'Time'}
+                        side={sideByTeamId[team.id]}
+                        onEditTeam={openTeamEditor}
+                        onDeleteTeam={handleDeleteTeam}
+                        onToggleBlock={handleToggleBlock}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="teams-waiting-panel" data-testid="teams-waiting-panel">
+                <h2 className="subpanel-title">Próximos na fila ({fifoWaitingTeams.length})</h2>
+                <WaitingTeamsList
+                  teams={fifoWaitingTeams}
+                  allPlayers={players}
+                  teamLabelById={teamLabelById}
+                  sideByTeamId={sideByTeamId}
+                  playerFilaNumberById={playerFilaNumberById}
+                  waitingQueueIndexByTeamId={waitingQueueIndexByTeamId}
+                  onEditTeam={openTeamEditor}
+                  onDeleteTeam={handleDeleteTeam}
+                />
+              </div>
+            </section>
+
+            <section className="panel area-queue queue-card" aria-labelledby="queue-heading">
+              <div className="panel-header">
+                <div className="panel-title-group">
+                  <span className="panel-kicker">Setas mudam a posição</span>
+                  <h2 id="queue-heading" className="panel-title">
+                    Ordem de chegada e goleiros
+                  </h2>
+                </div>
+              </div>
+              <QueueList
+                players={linePlayers}
+                onRemove={handleRemovePlayer}
+                onFieldTired={handleFieldTired}
+                onSubstitute={handleSubstitute}
+                rosterPlayerIds={rosterPlayerIds}
+                onEditPlayer={(p) => setEditPlayer(p)}
+                onDeletePlayer={handleDeletePlayerPermanent}
+                onMove={handleMovePlayer}
+                skillById={skillById}
+                waitingTeams={fifoWaitingTeams}
+              />
+              <GoalkeeperQueuePanel
+                players={players}
+                onDeletePlayer={handleGoalkeeperPanelDelete}
+                onMove={handleMovePlayer}
+              />
+            </section>
+
+            <section
+              className="panel area-unavailable unavailable-summary"
               data-testid="unavailable-summary"
-              aria-live="polite"
+              aria-labelledby="unavailable-heading"
             >
-              <p className="unavailable-summary-line">
-                <span className="unavailable-stat-injured">
-                  <strong>{unavailableSummary.injured}</strong> lesionados
-                </span>
-                <span className="unavailable-sep" aria-hidden>
-                  ·
-                </span>
-                <span className="unavailable-stat-tired">
-                  <strong>{unavailableSummary.tired}</strong> cansados
-                </span>
-                <span className="unavailable-sep" aria-hidden>
-                  ·
+              <div className="panel-header">
+                <div className="panel-title-group">
+                  <span className="panel-kicker">Fora da fila</span>
+                  <h2 id="unavailable-heading" className="panel-title">
+                    Indisponíveis
+                  </h2>
+                </div>
+              </div>
+              <p className="unavailable-summary-line" aria-live="polite">
+                <span className="badge badge-warning unavailable-stat-tired">
+                  <strong>{tiredPlayers.length}</strong> cansados
                 </span>
                 <span
-                  className="unavailable-stat-without-team"
+                  className="badge badge-neutral unavailable-stat-without-team"
                   title={
                     activeRoundId
-                      ? 'Jogadores de linha disponíveis (não lesionados/cansados, não só-goleiro) sem time em campo ou na fila de espera desta rodada'
+                      ? 'Jogadores de linha disponíveis (não cansados, não só-goleiro) sem time em campo ou na fila de espera desta rodada'
                       : 'Selecione uma rodada'
                   }
                 >
                   <strong>{linePlayersWithoutTeam}</strong> sem time
                 </span>
-                <span className="unavailable-sep" aria-hidden>
-                  ·
-                </span>
-                <span className="unavailable-stat-total">
-                  <strong>{unavailableSummary.total}</strong> fora da fila
-                </span>
               </p>
-            </div>
-            <QueueList
-              players={players.filter((p) => !p.goalkeeperOnly)}
-              onRemove={handleRemovePlayer}
-              onFieldTired={handleFieldTired}
-              onSubstitute={handleSubstitute}
-              rosterPlayerIds={rosterPlayerIds}
-              onRestore={handleRestorePlayer}
-              onEditPlayer={(p) => setEditPlayer(p)}
-              onDeletePlayer={handleDeletePlayerPermanent}
-              waitingTeams={fifoWaitingTeams}
-            />
-            <GoalkeeperQueuePanel players={players} onDeletePlayer={handleGoalkeeperPanelDelete} />
-          </div>
-          <div className="area-teams">
-            <div className="panel teams-panel teams-in-field-panel" data-testid="teams-in-field-panel">
-              <h2>Times em campo ({teamsInField.length})</h2>
-              {teamsInField.length === 0 ? (
-                <p className="empty-message">Nenhum time em campo. Forme times em Controles.</p>
-              ) : (
-                <div className="teams-grid teams-grid-in-field">
-                  {teamsInField.map((team) => (
-                    <TeamCard
-                      key={team.id}
-                      team={team}
-                      allPlayers={players}
-                      playerFilaNumberById={playerFilaNumberById}
-                      label={teamLabelById[team.id] || 'Time'}
-                      side={sideByTeamId[team.id]}
-                      onEditTeam={(t, lbl) => {
-                        setEditTeam(t);
-                        setEditTeamDefaultLabel(lbl);
-                      }}
-                      onDeleteTeam={handleDeleteTeam}
-                      onToggleBlock={handleToggleBlock}
-                    />
+              {tiredPlayers.length > 0 && (
+                <ul className="unavailable-list">
+                  {tiredPlayers.map((player) => (
+                    <li key={player.id} className="unavailable-item">
+                      <span className="player-name">{player.name}</span>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm btn-queue-restore"
+                        onClick={() => handleRestorePlayer(player.id)}
+                        title="Volta como disponível no fim da fila"
+                      >
+                        Liberar cansaço
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
-              {teamsInField.length > 0 && (
-                <details className="rebalance-details">
-                  <summary>Rebalancear</summary>
-                  <p className="info-message subtle">
-                    Mistura os jogadores dos times em campo que não estão bloqueados.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    disabled={teamsInField.filter((t) => !t.isBlocked).length < 2}
-                    onClick={() =>
-                      setPendingConfirm({
-                        title: 'Rebalancear',
-                        message:
-                          'Redistribuir os jogadores dos times em campo que não estão bloqueados?',
-                        run: async () => {
-                          await rebalanceTeams(activeRoundId);
-                          toast.success('Times rebalanceados.');
-                          await refreshData();
-                        },
-                      })
-                    }
-                  >
-                    Rebalancear
-                  </button>
-                </details>
-              )}
+            </section>
+
+            <div className="area-advanced advanced-stack">
+              <Disclosure
+                title={`Histórico de partidas (${finalizedMatches.length})`}
+                hint="Finalizadas: editar jogo, gols e resultado"
+                defaultOpen
+                testId="history-details"
+              >
+                <MatchHistory
+                  bare
+                  matches={finalizedMatches}
+                  testId="history-panel"
+                  emptyMessage="Nenhuma partida finalizada nesta rodada."
+                  onCorrectResult={handleCorrectResult}
+                  {...matchListProps}
+                />
+              </Disclosure>
+              <Disclosure
+                title="Nuvem, backup e restore"
+                hint={cloudEmail ? `Conectado como ${cloudEmail}` : 'Enviar estatísticas da rodada'}
+                forceOpen={loginOpen}
+                testId="cloud-details"
+              >
+                <CloudPanel
+                  onExport={handleExport}
+                  onImport={handleImport}
+                  onExportPlayers={handleExportPlayers}
+                  onImportPlayers={handleImportPlayers}
+                  onRegisterPelada={handleRegisterPelada}
+                  loginOpen={loginOpen}
+                  loginError={loginError}
+                  cloudEmail={cloudEmail}
+                  onCloudSignIn={handleCloudSignIn}
+                />
+              </Disclosure>
+              <Disclosure title="Manutenção" hint="Referências e cache local" testId="maintenance-details">
+                <MaintenancePanel
+                  onRunMaintenance={handleRunMaintenance}
+                  onClearLocalCache={handleClearLocalCache}
+                  disabled={!activeRoundId}
+                />
+              </Disclosure>
             </div>
-            <div className="panel teams-panel teams-waiting-panel" data-testid="teams-waiting-panel">
-              <h2>Próximos na fila ({fifoWaitingTeams.length})</h2>
-              <WaitingTeamsList
-                teams={fifoWaitingTeams}
-                allPlayers={players}
-                teamLabelById={teamLabelById}
-                sideByTeamId={sideByTeamId}
-                playerFilaNumberById={playerFilaNumberById}
-                waitingQueueIndexByTeamId={waitingQueueIndexByTeamId}
-                onEditTeam={(t, lbl) => {
-                  setEditTeam(t);
-                  setEditTeamDefaultLabel(lbl);
-                }}
-                onDeleteTeam={handleDeleteTeam}
-              />
-            </div>
-          </div>
-          <CloudPanel
-            onExport={handleExport}
-            onImport={handleImport}
-            onExportPlayers={handleExportPlayers}
-            onImportPlayers={handleImportPlayers}
-            onRegisterPelada={handleRegisterPelada}
-            loginOpen={loginOpen}
-            loginError={loginError}
-            cloudEmail={cloudEmail}
-            onCloudSignIn={handleCloudSignIn}
-            onCloudSignOut={handleCloudSignOut}
-            onClearLocalCache={handleClearLocalCache}
-          />
-        </main>
-      ) : activeTab === 'round' ? (
-        <main className="app-main-stats">
-          <RoundStatistics rows={roundStatsRows} />
-        </main>
-      ) : (
-        <main className="app-main-stats">
-          <PlayerStats players={playersForGlobalStats} showWinDrawLoss />
-        </main>
-      )}
+          </main>
+        ) : activeTab === 'round' ? (
+          <main className="app-main-stats">
+            <RoundStatistics
+              rows={roundStatsRows}
+              finalizedMatches={finalizedMatches.length}
+              roundName={activeRound?.name || 'rodada'}
+            />
+          </main>
+        ) : (
+          <main className="app-main-stats">
+            <PlayerStats players={playersForGlobalStats} />
+          </main>
+        )}
+      </div>
 
       {activeTab === 'queue' && (
         <MobileQuickAdd {...playerPickerProps} disabled={!activeRoundId} />
@@ -1284,6 +1422,7 @@ export default function App() {
         <MatchStatsModal
           match={statsModalMatch}
           teams={teams}
+          teamLabelById={teamLabelById}
           allPlayers={players}
           roundId={activeRoundId}
           onClose={() => setStatsModalMatch(null)}
@@ -1301,15 +1440,22 @@ export default function App() {
               ? () => handleRequestDraw(statsModalMatch)
               : undefined
           }
+          onCorrectResult={
+            statsModalMatch.status === 'finalized'
+              ? (result) => handleCorrectResult(statsModalMatch, result)
+              : undefined
+          }
         />
       )}
 
-      {drawTiebreakerMatch && (
+      {drawTiebreaker && (
         <DrawTiebreakerModal
-          match={drawTiebreakerMatch}
+          match={drawTiebreaker.match}
+          mode={drawTiebreaker.mode}
           teams={teams}
+          teamLabelById={teamLabelById}
           onPick={handleTiebreakerPick}
-          onCancel={() => setDrawTiebreakerMatch(null)}
+          onCancel={() => setDrawTiebreaker(null)}
         />
       )}
 
@@ -1329,10 +1475,11 @@ export default function App() {
           title={replacementRequest.mode === 'tired' ? 'Quem entra no lugar?' : 'Substituir'}
           message={
             replacementRequest.mode === 'tired'
-              ? `${replacementRequest.player.name} fica cansado. Escolha quem entra.`
+              ? `${replacementRequest.player.name} fica cansado. Escolha quem entra (ordem da fila).`
               : `${replacementRequest.player.name} volta para a posição desse jogador na fila.`
           }
           candidates={replacementRequest.candidates}
+          queuePositionById={playerFilaNumberById}
           onPick={handleReplacementPick}
           onCancel={() => setReplacementRequest(null)}
         />
@@ -1341,6 +1488,7 @@ export default function App() {
       {editPlayer && (
         <EditPlayerModal
           player={editPlayer}
+          skill={skillById.get(String(editPlayer.id)) || 0}
           onClose={() => setEditPlayer(null)}
           onSave={handleSavePlayerName}
           onDelete={handleDeletePlayerPermanent}
@@ -1370,7 +1518,6 @@ export default function App() {
           onSave={handleSaveScheduledTeams}
         />
       )}
-
     </div>
   );
 }

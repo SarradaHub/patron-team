@@ -30,6 +30,28 @@ export function getFieldRosterIds(match, teamAObj, teamBObj) {
 }
 
 /**
+ * Elenco da partida. Finalizada usa o elenco gravado no apito final: os times vivos podem ter
+ * sido dissolvidos ou mudado por substituição depois do jogo.
+ */
+export function matchRosterIds(match, teamAObj, teamBObj) {
+  if (match.status === 'finalized' && (match.rosterA?.length || match.rosterB?.length)) {
+    return { idsA: [...(match.rosterA || [])], idsB: [...(match.rosterB || [])] };
+  }
+  return getFieldRosterIds(match, teamAObj, teamBObj);
+}
+
+/**
+ * Goleiro externo possível para um lado. Finalizada: qualquer jogador fora dos dois elencos
+ * (o estado atual da fila não diz nada sobre quem estava livre naquele jogo).
+ */
+export function externalGoalkeeperOptionIds(match, teams, players, teamForGk, idsA, idsB) {
+  if (match.status !== 'finalized') {
+    return eligibleExternalGoalkeeperIds(match, teams, players, teamForGk, idsA, idsB);
+  }
+  return players.filter((p) => !isOnEitherFieldRoster(p.id, idsA, idsB)).map((p) => p.id);
+}
+
+/**
  * Jogador está no elenco de campo de algum dos dois times da partida.
  */
 export function isOnEitherFieldRoster(playerId, idsA, idsB) {

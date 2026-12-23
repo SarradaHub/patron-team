@@ -19,6 +19,10 @@ export const appSelectors = {
     importButton: '[data-testid="import-data-button"]',
     clearLocalCacheButton: '[data-testid="clear-local-cache-button"]',
   },
+  header: {
+    signOut: '[data-testid="sign-out-button"]',
+    phase: '[data-testid="match-phase-label"]',
+  },
   round: {
     activePanel: '[data-testid="round-panel"]',
     selector: '[data-testid="round-select"]',
@@ -28,5 +32,8 @@ export const appSelectors = {
     matchPanel: '[data-testid="matches-panel"]',
     teamsFieldPanel: '[data-testid="teams-in-field-panel"]',
     teamsWaitingPanel: '[data-testid="teams-waiting-panel"]',
+    historyPanel: '[data-testid="history-panel"]',
+    cloudDetails: '[data-testid="cloud-details"]',
+    maintenanceDetails: '[data-testid="maintenance-details"]',
   },
 };

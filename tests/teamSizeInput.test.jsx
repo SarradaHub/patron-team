@@ -1,14 +1,14 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { act, useState } from 'react';
-import Controls from '../src/components/Controls.jsx';
+import TeamsToolbar from '../src/components/TeamsToolbar.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 function TeamSizeHarness() {
   const [teamSize, setTeamSize] = useState(5);
   return (
-    <Controls activeRoundId="round-1" teamSize={teamSize} onTeamSizeChange={setTeamSize} />
+    <TeamsToolbar teamSize={teamSize} onTeamSizeChange={setTeamSize} />
   );
 }
 

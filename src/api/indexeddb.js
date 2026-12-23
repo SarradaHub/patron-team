@@ -14,14 +14,21 @@ import {
   isEligibleExternalGoalkeeper,
   isOnEitherFieldRoster,
   isOnFieldRosterForTeam,
+  matchRosterIds,
 } from '../domain/goalkeeperEligibility.js';
 import { suggestNextMatch as computeSuggestNextMatch } from '../domain/nextMatchEngine.js';
-import { planNextMatch } from '../domain/postMatchFlow.js';
+import { planNextMatch, drawNeedsWinnerPick } from '../domain/postMatchFlow.js';
 import { assertValidTeamSize, rosterMeetsTeamSize } from '../domain/teamSize.js';
 import { sortWaitingTeamsForRound } from '../domain/waitingQueueOrder.js';
+import { skillByPlayerId, sortIdsBySkill } from '../domain/skillLevel.js';
+import {
+  buildTeamLabelById,
+  nextFreeLabelIndex,
+  shirtLabelChanges,
+} from '../domain/teamLabels.js';
 
 const DB_NAME = 'teamQueueDB';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 const EXPORT_SCHEMA_VERSION = 3;
 
@@ -134,6 +141,18 @@ export function openDB() {
             }
             matchesStore.put(m);
           }
+        };
+      }
+
+      if (oldVersion < 4 && oldVersion >= 1) {
+        const cursorReq = tx.objectStore('players').openCursor();
+        cursorReq.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) return;
+          if (cursor.value.status === 'injured') {
+            cursor.update({ ...cursor.value, status: 'tired' });
+          }
+          cursor.continue();
         };
       }
     };
@@ -808,12 +827,14 @@ export async function formTeam(size, roundId) {
               return;
             }
 
+            const emptiedTeamIds = new Set();
             for (const t of roundTeamsSnapshot) {
               if (t.status !== 'waiting') continue;
               const prev = t.players || [];
               const remaining = prev.filter((pid) => !selected.includes(pid));
               if (remaining.length === prev.length) continue;
               if (remaining.length === 0) {
+                emptiedTeamIds.add(t.id);
                 teamsStore.delete(t.id);
               } else {
                 teamsStore.put({ ...t, players: remaining });
@@ -832,6 +853,9 @@ export async function formTeam(size, roundId) {
               status: asWaiting ? 'waiting' : 'in_field',
               isBlocked: false,
               createdAt: nowIso,
+              labelIndex: nextFreeLabelIndex(
+                roundTeamsSnapshot.filter((t) => !emptiedTeamIds.has(t.id))
+              ),
               ...(asWaiting && {
                 enteredWaitingAt: nowIso,
                 waitingOrder: nextWaitingOrder,
@@ -891,7 +915,14 @@ export async function formAllTeamsPossible(size, roundId) {
  * Redistribui jogadores entre times em campo não bloqueados da rodada (round-robin).
  */
 export async function rebalanceTeams(roundId, { activeTeamsOnly = true } = {}) {
+  const globalStats = await getGlobalPlayerStatistics();
+  const skillById = skillByPlayerId(globalStats);
   const db = await openDB();
+  const playerById = Object.fromEntries(
+    (await promisify(db.transaction('players', 'readonly').objectStore('players').getAll())).map(
+      (p) => [String(p.id), p]
+    )
+  );
   const tx = db.transaction('teams', 'readwrite');
   const teamsStore = tx.objectStore('teams');
 
@@ -912,12 +943,11 @@ export async function rebalanceTeams(roundId, { activeTeamsOnly = true } = {}) {
         return;
       }
 
-      const playerIdsOrdered = [];
-      for (const t of teams) {
-        for (const pid of t.players) {
-          playerIdsOrdered.push(pid);
-        }
-      }
+      const playerIdsOrdered = sortIdsBySkill(
+        teams.flatMap((t) => t.players || []),
+        skillById,
+        playerById
+      );
 
       const n = teams.length;
       const nextPlayers = teams.map(() => []);
@@ -1454,8 +1484,8 @@ export async function removePlayer(
   roundId = null,
   rosterTargetSize = 5
 ) {
-  if (!['injured', 'tired'].includes(reason)) {
-    throw new Error("Motivo deve ser 'injured' ou 'tired'.");
+  if (reason !== 'tired') {
+    throw new Error("Motivo deve ser 'tired'.");
   }
 
   const db = await openDB();
@@ -1894,7 +1924,7 @@ export async function restorePlayerToAvailable(playerId) {
       }
       if (!['injured', 'tired'].includes(p.status)) {
         tx.abort();
-        reject(new Error('Só é possível liberar jogadores lesionados ou cansados.'));
+        reject(new Error('Só é possível liberar jogadores cansados.'));
         return;
       }
       p.status = 'available';
@@ -1905,6 +1935,55 @@ export async function restorePlayerToAvailable(playerId) {
     tx.oncomplete = () => {
       notifyChange('player_restored');
       resolve();
+    };
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Transação abortada.'));
+  });
+}
+
+/**
+ * Sobe (`up`) ou desce (`down`) um jogador na lista exibida (`orderedIds`, já em ordem de
+ * chegada) trocando o `joinedAt` com o vizinho. Os demais jogadores não mudam de posição.
+ * @returns {Promise<boolean>} false quando já está no topo/fim.
+ */
+export async function movePlayerInQueue(playerId, direction, orderedIds) {
+  if (direction !== 'up' && direction !== 'down') {
+    throw new Error("Direção deve ser 'up' ou 'down'.");
+  }
+  const ids = (orderedIds || []).map(String);
+  const index = ids.indexOf(String(playerId));
+  if (index < 0) throw new Error('Jogador não está nesta lista.');
+  const neighborIndex = direction === 'up' ? index - 1 : index + 1;
+  if (neighborIndex < 0 || neighborIndex >= ids.length) return false;
+
+  const db = await openDB();
+  const tx = db.transaction('players', 'readwrite');
+  const store = tx.objectStore('players');
+  return new Promise((resolve, reject) => {
+    const allReq = store.getAll();
+    allReq.onsuccess = () => {
+      const byId = new Map((allReq.result || []).map((p) => [String(p.id), p]));
+      const mover = byId.get(ids[index]);
+      const neighbor = byId.get(ids[neighborIndex]);
+      if (!mover || !neighbor) {
+        tx.abort();
+        reject(new Error('Jogador não encontrado.'));
+        return;
+      }
+      let moverAt = neighbor.joinedAt;
+      let neighborAt = mover.joinedAt;
+      if (moverAt === neighborAt) {
+        const ms = new Date(moverAt).getTime();
+        const shift = direction === 'up' ? -1 : 1;
+        moverAt = new Date(ms + shift).toISOString();
+      }
+      store.put({ ...mover, joinedAt: moverAt });
+      store.put({ ...neighbor, joinedAt: neighborAt });
+    };
+    allReq.onerror = () => reject(allReq.error);
+    tx.oncomplete = () => {
+      notifyChange('queue_reordered');
+      resolve(true);
     };
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Transação abortada.'));
@@ -2074,10 +2153,30 @@ function fifoPreWaitingTeamIds(teams, roundId, players, rosterTargetSize) {
   return sortWaitingTeamsForRound(teams, roundId, players, rosterTargetSize).map((t) => t.id);
 }
 
-/** Para UI: quantos times waiting antes de finalizar com empate. */
-export async function listPreWaitingTeamIds(roundId, rosterTargetSize = 5) {
+/**
+ * Empate que pede escolha do admin:
+ * - 'winner': a fila de espera não forma 1 time; o escolhido fica em campo e o outro vai para a fila.
+ * - 'priority': há 1 time esperando; o escolhido volta à fila na frente do outro.
+ */
+function drawTiebreakerModeFor(teams, roundId, players, rosterTargetSize) {
+  if (drawNeedsWinnerPick({ teams, players, roundId, teamSize: rosterTargetSize })) return 'winner';
+  if (fifoPreWaitingTeamIds(teams, roundId, players, rosterTargetSize).length === 1) return 'priority';
+  return null;
+}
+
+export async function getDrawTiebreakerMode(roundId, rosterTargetSize = 5) {
   const [teams, players] = await Promise.all([getTeams(roundId), getPlayers()]);
-  return fifoPreWaitingTeamIds(teams, roundId, players, rosterTargetSize);
+  return drawTiebreakerModeFor(teams, roundId, players, rosterTargetSize);
+}
+
+/** `liveTeams` são os objetos que serão gravados: o rótulo muda neles e no store. */
+function applyShirtLabels(teamsStore, matchTeamIds, liveTeams) {
+  const changes = shirtLabelChanges(matchTeamIds, liveTeams);
+  for (const t of liveTeams) {
+    if (!(t.id in changes)) continue;
+    t.labelIndex = changes[t.id];
+    teamsStore.put(t);
+  }
 }
 
 function addScheduledMatchInStore(matchesStore, roundId, teamAId, teamBId, timestamp) {
@@ -2109,9 +2208,11 @@ function applyNextMatchPlan({
   playersStore,
   matchesStore,
   now,
+  dissolvedTeamIds = new Set(),
 }) {
   if (!plan || plan.type === 'none') return;
 
+  const liveTeams = () => Object.values(byTeam).filter((t) => !dissolvedTeamIds.has(t.id));
   const putPlayer = (pid) => {
     const p = playerMap[pid];
     if (p) playersStore.put(p);
@@ -2137,6 +2238,7 @@ function applyNextMatchPlan({
       if (p) p.status = 'in_field';
       putPlayer(pid);
     }
+    applyShirtLabels(teamsStore, [plan.teamAId, plan.teamBId], liveTeams());
     addScheduledMatchInStore(matchesStore, roundId, plan.teamAId, plan.teamBId, now);
     return;
   }
@@ -2159,6 +2261,7 @@ function applyNextMatchPlan({
       if (p) p.status = 'in_field';
       putPlayer(pid);
     }
+    applyShirtLabels(teamsStore, [plan.winnerId, plan.waitingTeamId], liveTeams());
     addScheduledMatchInStore(matchesStore, roundId, plan.winnerId, plan.waitingTeamId, now);
     return;
   }
@@ -2183,6 +2286,9 @@ function applyNextMatchPlan({
       status: 'in_field',
       isBlocked: false,
       createdAt: now,
+      labelIndex: nextFreeLabelIndex(
+        Object.values(byTeam).filter((t) => t.id !== plan.match.teamA && t.id !== plan.match.teamB)
+      ),
     };
     teamsStore.add(newTeam);
     w.status = 'in_field';
@@ -2198,6 +2304,10 @@ function applyNextMatchPlan({
       if (p) p.status = 'in_field';
       putPlayer(pid);
     }
+    applyShirtLabels(teamsStore, [w.id, newTeam.id], [
+      ...Object.values(byTeam).filter((t) => t.id !== plan.match.teamA && t.id !== plan.match.teamB),
+      newTeam,
+    ]);
     addScheduledMatchInStore(matchesStore, roundId, w.id, newTeam.id, now);
     return;
   }
@@ -2259,6 +2369,11 @@ export async function scheduleMatch(roundId, teamAId, teamBId, options = {}) {
             countdownEndsAt: null,
           };
           matchesStore.add(match);
+          const roundTeamsReq = teamsStore.getAll();
+          roundTeamsReq.onsuccess = () => {
+            const roundTeams = (roundTeamsReq.result || []).filter((t) => t.roundId === roundId);
+            applyShirtLabels(teamsStore, [teamAId, teamBId], roundTeams);
+          };
           tx.oncomplete = () => {
             notifyChange('match_scheduled');
             resolve(match);
@@ -2292,13 +2407,11 @@ export async function finalizeMatch(matchId, result, options = {}) {
   const playersBefore = await getPlayers(false);
   const rosterSz = options.teamSize ?? 5;
   assertValidTeamSize(rosterSz);
-  const preWaitingTeamIds = fifoPreWaitingTeamIds(
-    teamsBefore,
-    roundId,
-    playersBefore,
-    rosterSz
-  );
-  if (result === 'draw' && preWaitingTeamIds.length === 1 && !options.tiebreakerWinnerTeamId) {
+  if (
+    result === 'draw' &&
+    !options.tiebreakerWinnerTeamId &&
+    drawTiebreakerModeFor(teamsBefore, roundId, playersBefore, rosterSz)
+  ) {
     throw new Error('REQUIRES_TIEBREAKER');
   }
 
@@ -2355,12 +2468,18 @@ export async function finalizeMatch(matchId, result, options = {}) {
                 const playersForPlan = playersArr.map((p) =>
                   reservedOnWaiting.has(p.id) ? { ...p, status: 'in_field' } : p
                 );
-                if (
-                  result === 'draw' &&
-                  waitingNow.length === 1 &&
-                  !options.tiebreakerWinnerTeamId
-                ) {
+                const drawMode =
+                  result === 'draw'
+                    ? drawTiebreakerModeFor(teamList, roundId, playersArr, rosterSz)
+                    : null;
+                if (drawMode && !options.tiebreakerWinnerTeamId) {
                   abortWith(new Error('REQUIRES_TIEBREAKER'));
+                  return;
+                }
+                const drawStayTeamId =
+                  drawMode === 'winner' ? options.tiebreakerWinnerTeamId : null;
+                if (drawStayTeamId && ![match.teamA, match.teamB].includes(drawStayTeamId)) {
+                  abortWith(new Error('O time escolhido não está nesta partida.'));
                   return;
                 }
 
@@ -2375,8 +2494,10 @@ export async function finalizeMatch(matchId, result, options = {}) {
                   tiebreakerWinnerTeamId: options.tiebreakerWinnerTeamId ?? null,
                 });
 
+                const dissolvedTeamIds = new Set();
                 const dissolveTeamToPlayerQueue = (team, startSlotMs) => {
                   if (!team) return startSlotMs;
+                  dissolvedTeamIds.add(team.id);
                   const nextSlot = rejoinPlayersToQueuePreservingOrder(
                     playerMap,
                     team.players || [],
@@ -2388,10 +2509,19 @@ export async function finalizeMatch(matchId, result, options = {}) {
 
                 const rosterA = [...liveA.players];
                 const rosterB = [...liveB.players];
+                const byCreated = [...teamList].sort((a, b) =>
+                  String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+                );
+                const labelById = buildTeamLabelById(
+                  byCreated.filter((t) => t.status === 'in_field'),
+                  byCreated.filter((t) => t.status !== 'in_field')
+                );
+                const teamALabel = liveA.displayName?.trim() || labelById[liveA.id];
+                const teamBLabel = liveB.displayName?.trim() || labelById[liveB.id];
                 let requeueSlot = nextRequeueSlotMs(playerMap);
-                if (result === 'A_win') {
+                if (result === 'A_win' || drawStayTeamId === match.teamA) {
                   requeueSlot = dissolveTeamToPlayerQueue(liveB, requeueSlot);
-                } else if (result === 'B_win') {
+                } else if (result === 'B_win' || drawStayTeamId === match.teamB) {
                   requeueSlot = dissolveTeamToPlayerQueue(liveA, requeueSlot);
                 } else {
                   requeueSlot = dissolveTeamToPlayerQueue(liveA, requeueSlot);
@@ -2407,6 +2537,7 @@ export async function finalizeMatch(matchId, result, options = {}) {
                   playersStore,
                   matchesStore,
                   now,
+                  dissolvedTeamIds,
                 });
 
                 for (const p of Object.values(playerMap)) {
@@ -2417,6 +2548,9 @@ export async function finalizeMatch(matchId, result, options = {}) {
                 match.status = 'finalized';
                 match.rosterA = rosterA;
                 match.rosterB = rosterB;
+                match.teamALabel = teamALabel;
+                match.teamBLabel = teamBLabel;
+                if (drawStayTeamId) match.drawStayTeamId = drawStayTeamId;
                 Object.assign(match, enrichMatchRecord(match));
                 match.timestamp = now;
                 matchesStore.put({ ...match });
@@ -2627,12 +2761,11 @@ export async function bulkUpsertPlayerStats(matchId, roundId, payload) {
             const playersReq = playersStore.getAll();
             playersReq.onsuccess = () => {
               const allPlayers = playersReq.result || [];
-              const idsAFromTeam = teamA?.players?.length
-                ? [...teamA.players]
-                : [...(match.rosterA || [])];
-              const idsBFromTeam = teamB?.players?.length
-                ? [...teamB.players]
-                : [...(match.rosterB || [])];
+              const { idsA: idsAFromTeam, idsB: idsBFromTeam } = matchRosterIds(
+                match,
+                teamA,
+                teamB
+              );
 
               const lines = payload.map((row) => ({
                 playerId: row.playerId,
@@ -2668,7 +2801,7 @@ export async function bulkUpsertPlayerStats(matchId, roundId, payload) {
                       ),
                     ];
 
-              const { idsA: rosterA, idsB: rosterB } = getFieldRosterIds(match, teamA, teamB);
+              const { idsA: rosterA, idsB: rosterB } = matchRosterIds(match, teamA, teamB);
 
               const allowedField = new Set([...idsA, ...idsB]);
 
@@ -2715,7 +2848,10 @@ export async function bulkUpsertPlayerStats(matchId, roundId, payload) {
                   reject(new Error('Goleiro externo não pode estar no elenco de campo da partida.'));
                   return;
                 }
-                if (!isEligibleExternalGoalkeeper(line.playerId, match, roundTeams, allPlayers)) {
+                if (
+                  match.status !== 'finalized' &&
+                  !isEligibleExternalGoalkeeper(line.playerId, match, roundTeams, allPlayers)
+                ) {
                   tx.abort();
                   reject(
                     new Error(
@@ -2826,8 +2962,8 @@ function quickGoalTx(matchId, mutate) {
         const mReq = matchesStore.get(matchId);
         mReq.onsuccess = () => {
           const match = mReq.result;
-          if (!match || match.status !== 'scheduled') {
-            fail(new Error('Gol rápido só vale para partida agendada.'));
+          if (!match || !['scheduled', 'finalized'].includes(match.status)) {
+            fail(new Error('Gol rápido só vale para partida agendada ou finalizada.'));
             return;
           }
           const teamsReq = tx.objectStore('teams').getAll();
@@ -2838,7 +2974,7 @@ function quickGoalTx(matchId, mutate) {
               statsReq.onsuccess = () => {
                 const teams = teamsReq.result || [];
                 const byId = (id) => teams.find((t) => t.id === id);
-                const rosters = getFieldRosterIds(match, byId(match.teamA), byId(match.teamB));
+                const rosters = matchRosterIds(match, byId(match.teamA), byId(match.teamB));
                 const statsById = new Map((statsReq.result || []).map((r) => [r.id, r]));
                 try {
                   outcome = mutate({
@@ -2874,73 +3010,128 @@ function goalkeeperOfSide(statsById, teamId) {
   return null;
 }
 
-/**
- * Grava um gol no placar da partida agendada: evento em `match.events` e +1 em player_stats
- * (gol do autor, assistência do parceiro do mesmo lado). Autor ou assistência podem ser o
- * goleiro externo do lado (mesmas regras do modal de stats). Assistência igual ao autor é ignorada.
- */
-export async function recordQuickGoal(matchId, { teamId, scorerId, assistId = null }) {
+function putMatch(ctx, next) {
+  ctx.matchesStore.put(next);
+  ctx.match = next;
+}
+
+function applyRecordQuickGoal(ctx, { teamId, scorerId, assistId = null }) {
   if (!scorerId) throw new Error('Selecione quem marcou o gol.');
-  return quickGoalTx(matchId, (ctx) => {
-    const { match, rosters, teams, players, statsById, matchesStore } = ctx;
-    if (teamId !== match.teamA && teamId !== match.teamB) {
-      throw new Error('O gol tem de ser de um dos times da partida.');
+  const { match, rosters, teams, players, statsById } = ctx;
+  if (teamId !== match.teamA && teamId !== match.teamB) {
+    throw new Error('O gol tem de ser de um dos times da partida.');
+  }
+  const otherTeamId = teamId === match.teamA ? match.teamB : match.teamA;
+  const roster = (teamId === match.teamA ? rosters.idsA : rosters.idsB).map(String);
+  const finalized = match.status === 'finalized';
+  let sideGoalkeeper = goalkeeperOfSide(statsById, teamId);
+
+  const roleOf = (playerId) => {
+    if (roster.includes(String(playerId))) return 'field';
+    if (sideGoalkeeper && String(sideGoalkeeper) === String(playerId)) return 'goalkeeper';
+    if (sideGoalkeeper) return null;
+    if (isOnEitherFieldRoster(playerId, rosters.idsA, rosters.idsB)) return null;
+    if (String(goalkeeperOfSide(statsById, otherTeamId)) === String(playerId)) return null;
+    if (!finalized && !isEligibleExternalGoalkeeper(playerId, match, teams, players)) return null;
+    return 'goalkeeper';
+  };
+
+  const scorerRole = roleOf(scorerId);
+  if (!scorerRole) {
+    throw new Error('Quem marcou tem de estar no elenco ou ser o goleiro desse time.');
+  }
+  if (scorerRole === 'goalkeeper') sideGoalkeeper = scorerId;
+  const assist =
+    assistId && String(assistId) !== String(scorerId) && roleOf(assistId) ? assistId : null;
+
+  const goalkeeperRowsCreated = [];
+  const bump = (playerId, field) => {
+    const asGoalkeeper = !roster.includes(String(playerId));
+    if (asGoalkeeper && !statsById.has(quickGoalStatId(match.id, teamId, playerId))) {
+      goalkeeperRowsCreated.push(playerId);
     }
-    const otherTeamId = teamId === match.teamA ? match.teamB : match.teamA;
-    const roster = (teamId === match.teamA ? rosters.idsA : rosters.idsB).map(String);
-    let sideGoalkeeper = goalkeeperOfSide(statsById, teamId);
+    bumpStat(ctx, teamId, playerId, field, 1, { asGoalkeeper });
+  };
+  bump(scorerId, 'goals');
+  if (assist) bump(assist, 'assists');
 
-    const roleOf = (playerId) => {
-      if (roster.includes(String(playerId))) return 'field';
-      if (sideGoalkeeper && String(sideGoalkeeper) === String(playerId)) return 'goalkeeper';
-      if (sideGoalkeeper) return null;
-      if (isOnEitherFieldRoster(playerId, rosters.idsA, rosters.idsB)) return null;
-      if (String(goalkeeperOfSide(statsById, otherTeamId)) === String(playerId)) return null;
-      if (!isEligibleExternalGoalkeeper(playerId, match, teams, players)) return null;
-      return 'goalkeeper';
-    };
+  const event = { id: crypto.randomUUID(), teamId, scorerId, assistId: assist };
+  if (goalkeeperRowsCreated.length) event.goalkeeperRowsCreated = goalkeeperRowsCreated;
+  putMatch(ctx, { ...match, events: [...(match.events || []), event] });
+  return event;
+}
 
-    const scorerRole = roleOf(scorerId);
-    if (!scorerRole) {
-      throw new Error('Quem marcou tem de estar no elenco ou ser o goleiro desse time.');
-    }
-    if (scorerRole === 'goalkeeper') sideGoalkeeper = scorerId;
-    const assist =
-      assistId && String(assistId) !== String(scorerId) && roleOf(assistId) ? assistId : null;
+function applyRemoveQuickGoal(ctx, eventId) {
+  const { match } = ctx;
+  const event = (match.events || []).find((e) => e.id === eventId);
+  if (!event) throw new Error('Gol não encontrado nesta partida.');
+  const created = new Set((event.goalkeeperRowsCreated || []).map(String));
+  const undo = (playerId, field) =>
+    bumpStat(ctx, event.teamId, playerId, field, -1, {
+      dropEmptyGoalkeeper: created.has(String(playerId)),
+    });
+  putMatch(ctx, { ...match, events: match.events.filter((e) => e.id !== eventId) });
+  undo(event.scorerId, 'goals');
+  if (event.assistId) undo(event.assistId, 'assists');
+  return event;
+}
 
-    const goalkeeperRowsCreated = [];
-    const bump = (playerId, field) => {
-      const asGoalkeeper = !roster.includes(String(playerId));
-      if (asGoalkeeper && !statsById.has(quickGoalStatId(match.id, teamId, playerId))) {
-        goalkeeperRowsCreated.push(playerId);
-      }
-      bumpStat(ctx, teamId, playerId, field, 1, { asGoalkeeper });
-    };
-    bump(scorerId, 'goals');
-    if (assist) bump(assist, 'assists');
-
-    const event = { id: crypto.randomUUID(), teamId, scorerId, assistId: assist };
-    if (goalkeeperRowsCreated.length) event.goalkeeperRowsCreated = goalkeeperRowsCreated;
-    matchesStore.put({ ...match, events: [...(match.events || []), event] });
-    return event;
-  });
+/**
+ * Grava um gol no placar da partida (agendada ou finalizada): evento em `match.events` e +1 em
+ * player_stats (gol do autor, assistência do parceiro do mesmo lado). Autor ou assistência podem
+ * ser o goleiro externo do lado (mesmas regras do modal de stats). Assistência igual ao autor é ignorada.
+ */
+export async function recordQuickGoal(matchId, goal) {
+  return quickGoalTx(matchId, (ctx) => applyRecordQuickGoal(ctx, goal));
 }
 
 /** Remove um gol rápido e desfaz a soma em player_stats. */
 export async function removeQuickGoal(matchId, eventId) {
+  return quickGoalTx(matchId, (ctx) => applyRemoveQuickGoal(ctx, eventId));
+}
+
+/**
+ * Corrige autor/assistência/lado de um gol já lançado, numa transação só.
+ * O evento editado vai para o fim da lista (ordem dos gols não é placar).
+ */
+export async function updateQuickGoal(matchId, eventId, goal) {
   return quickGoalTx(matchId, (ctx) => {
-    const { match, matchesStore } = ctx;
-    const event = (match.events || []).find((e) => e.id === eventId);
-    if (!event) throw new Error('Gol não encontrado nesta partida.');
-    const created = new Set((event.goalkeeperRowsCreated || []).map(String));
-    const undo = (playerId, field) =>
-      bumpStat(ctx, event.teamId, playerId, field, -1, {
-        dropEmptyGoalkeeper: created.has(String(playerId)),
-      });
-    matchesStore.put({ ...match, events: match.events.filter((e) => e.id !== eventId) });
-    undo(event.scorerId, 'goals');
-    if (event.assistId) undo(event.assistId, 'assists');
-    return event;
+    const previous = applyRemoveQuickGoal(ctx, eventId);
+    return applyRecordQuickGoal(ctx, { teamId: previous.teamId, ...goal });
+  });
+}
+
+/**
+ * Corrige o resultado de uma partida finalizada (A/B/Empate). Recalcula V/E/D pelas stats;
+ * não mexe em elencos, fila nem agenda a próxima partida.
+ */
+export async function updateFinalizedMatchResult(matchId, result) {
+  if (!['A_win', 'B_win', 'draw'].includes(result)) {
+    throw new Error('Resultado inválido.');
+  }
+  const db = await openDB();
+  const tx = db.transaction('matches', 'readwrite');
+  const store = tx.objectStore('matches');
+  return new Promise((resolve, reject) => {
+    let failure = null;
+    let updated = null;
+    const req = store.get(matchId);
+    req.onsuccess = () => {
+      const match = req.result;
+      if (!match || match.status !== 'finalized') {
+        failure = new Error('Só é possível corrigir o resultado de partida finalizada.');
+        tx.abort();
+        return;
+      }
+      updated = enrichMatchRecord({ ...match, result });
+      store.put(updated);
+    };
+    tx.oncomplete = () => {
+      notifyChange('match_result_updated');
+      resolve(updated);
+    };
+    tx.onerror = () => reject(failure || tx.error);
+    tx.onabort = () => reject(failure || tx.error || new Error('Transação abortada.'));
   });
 }
 
@@ -3314,6 +3505,7 @@ export async function importData(json) {
   for (const player of json.players) {
     tx.objectStore('players').add({
       ...player,
+      ...(player.status === 'injured' ? { status: 'tired' } : {}),
       preferGoalkeeper: Boolean(player.preferGoalkeeper || player.goalkeeperOnly),
       goalkeeperOnly: Boolean(player.goalkeeperOnly),
     });

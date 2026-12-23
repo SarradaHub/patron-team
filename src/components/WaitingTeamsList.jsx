@@ -15,7 +15,7 @@ export default function WaitingTeamsList({
   onDeleteTeam,
 }) {
   if (teams.length === 0) {
-    return <p className="empty-message">Nenhum time aguardando. Forme times em Controles para encher a fila.</p>;
+    return <p className="empty-message">Nenhum time aguardando. Use Formar times para encher a fila.</p>;
   }
 
   return (

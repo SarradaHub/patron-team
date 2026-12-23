@@ -1,7 +1,15 @@
 import { assetUrlsFromHtml } from './assetUrls.js';
 
-const CACHE_NAME = 'team-queue-v5';
-const SHELL = ['./', './index.html', './manifest.json'];
+const CACHE_NAME = 'team-queue-v6';
+const FONTS = [
+  './fonts/ibm-plex-sans-latin-400-normal.woff2',
+  './fonts/ibm-plex-sans-latin-500-normal.woff2',
+  './fonts/ibm-plex-sans-latin-600-normal.woff2',
+  './fonts/ibm-plex-sans-latin-700-normal.woff2',
+  './fonts/ibm-plex-mono-latin-400-normal.woff2',
+  './fonts/ibm-plex-mono-latin-600-normal.woff2',
+];
+const SHELL = ['./', './index.html', './manifest.json', ...FONTS];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

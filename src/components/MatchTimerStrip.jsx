@@ -99,7 +99,7 @@ export default function MatchTimerStrip({
 
       {!canAct && <p className="info-message">Carregando rodada…</p>}
       {canAct && timerMatchOptions.length === 0 && (
-        <p className="info-message">Agende uma partida em Controles para usar o cronômetro.</p>
+        <p className="info-message">Agende uma partida na área Times para usar o cronômetro.</p>
       )}
       {canAct && timerMatchOptions.length > 1 && (
         <div className="form-row controls-timer-pick-row">
@@ -160,7 +160,7 @@ export default function MatchTimerStrip({
           </button>
           <button
             type="button"
-            className="btn btn-outline btn-sm"
+            className="btn btn-primary"
             data-testid="controls-timer-start"
             onClick={() => onTimerStart(timerTargetMatch.id)}
           >

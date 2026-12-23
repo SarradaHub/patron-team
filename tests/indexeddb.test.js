@@ -49,6 +49,7 @@ import {
   runDatastoreMaintenance,
   rebalanceTeams,
   toggleTeamBlocked,
+  getDrawTiebreakerMode,
 } from '../src/api/indexeddb.js';
 
 async function testRoundId() {
@@ -136,10 +137,10 @@ describe('addPlayer e getPlayers', () => {
     const waiting = (await getTeams(rid)).find((t) => t.status === 'waiting');
     expect(waiting).toBeDefined();
     const vid = waiting.players[0];
-    await removePlayer(vid, 'injured', false, null, 3);
+    await removePlayer(vid, 'tired', false, null, 3);
     const teams = await getTeams(rid);
     expect(teams.every((t) => !(t.players || []).includes(vid))).toBe(true);
-    expect((await getPlayers()).find((p) => p.id === vid).status).toBe('injured');
+    expect((await getPlayers()).find((p) => p.id === vid).status).toBe('tired');
   });
 
   it('deve atualizar perfil do jogador com flag de goleiro', async () => {
@@ -361,7 +362,7 @@ describe('formAllTeamsPossible', () => {
 });
 
 describe('removePlayer', () => {
-  it('sem substituto: lesão tira o jogador de campo e não puxa outro', async () => {
+  it('sem substituto: cansaço tira o jogador de campo e não puxa outro', async () => {
     const rid = await testRoundId();
     await addPlayer('João');
     await addPlayer('X1');
@@ -378,11 +379,11 @@ describe('removePlayer', () => {
     const victim = playersBefore.find((p) => p.name === 'João');
     expect(victim.status).toBe('in_field');
 
-    const { substituted } = await removePlayer(victim.id, 'injured', false, rid, 1);
+    const { substituted } = await removePlayer(victim.id, 'tired', false, rid, 1);
     expect(substituted).toBe(false);
 
     const updated = await getPlayers();
-    expect(updated.find((p) => p.id === victim.id).status).toBe('injured');
+    expect(updated.find((p) => p.id === victim.id).status).toBe('tired');
     const x2 = updated.find((p) => p.name === 'X2');
     expect(x2.status).not.toBe('in_field');
     const teamsAfter = await getTeams(rid);
@@ -429,11 +430,11 @@ describe('removePlayer', () => {
 
     const inField = teams.find((t) => t.status === 'in_field');
     const victimId = inField.players[0];
-    const { substituted } = await removePlayer(victimId, 'injured', false, rid, 3);
+    const { substituted } = await removePlayer(victimId, 'tired', false, rid, 3);
     expect(substituted).toBe(false);
 
     const players = await getPlayers();
-    expect(players.find((p) => p.id === victimId).status).toBe('injured');
+    expect(players.find((p) => p.id === victimId).status).toBe('tired');
     const bench = players.find((p) => p.name === 'Bench');
     expect(bench.status).toBe('available');
     const fieldAfter = (await getTeams(rid)).find((t) => t.id === inField.id);
@@ -444,9 +445,8 @@ describe('removePlayer', () => {
 
   it('deve rejeitar motivo inválido', async () => {
     const player = await addPlayer('Test');
-    await expect(removePlayer(player.id, 'invalid')).rejects.toThrow(
-      "Motivo deve ser 'injured' ou 'tired'"
-    );
+    await expect(removePlayer(player.id, 'invalid')).rejects.toThrow("Motivo deve ser 'tired'");
+    await expect(removePlayer(player.id, 'injured')).rejects.toThrow("Motivo deve ser 'tired'");
   });
 
   it('deve substituir jogador (substitute=true) a partir do próximo time waiting', async () => {
@@ -518,7 +518,7 @@ describe('removePlayer', () => {
     expect(waitingTeams[0].players.includes(j12.id)).toBe(false);
   });
 
-  it('lesão em waiting sem puxar outro: o time abaixo do tamanho dissolve', async () => {
+  it('cansaço em waiting sem puxar outro: o time abaixo do tamanho dissolve', async () => {
     const rid = await testRoundId();
     for (let i = 1; i <= 12; i += 1) {
       await addPlayer(`P${i}`);
@@ -531,18 +531,18 @@ describe('removePlayer', () => {
     expect(waitingTeams).toHaveLength(1);
     const victimId = waitingTeams[0].players[0];
     const teammates = waitingTeams[0].players.filter((id) => id !== victimId);
-    const { substituted } = await removePlayer(victimId, 'injured', false, rid, 3);
+    const { substituted } = await removePlayer(victimId, 'tired', false, rid, 3);
     expect(substituted).toBe(false);
     const teamsAfter = await getTeams(rid);
     expect(teamsAfter.filter((t) => t.status === 'waiting')).toHaveLength(0);
     const players = await getPlayers();
-    expect(players.find((p) => p.id === victimId).status).toBe('injured');
+    expect(players.find((p) => p.id === victimId).status).toBe('tired');
     for (const tid of teammates) {
       expect(players.find((p) => p.id === tid).status).toBe('available');
     }
   });
 
-  it('lesão em waiting sem substituto: dissolve o time e libera o elenco', async () => {
+  it('cansaço em waiting sem substituto: dissolve o time e libera o elenco', async () => {
     const rid = await testRoundId();
     for (let i = 1; i <= 9; i += 1) {
       await addPlayer(`Q${i}`);
@@ -573,10 +573,10 @@ describe('removePlayer', () => {
     await new Promise((r) => setTimeout(r, 5));
     await addPlayer('C');
     const b = (await getPlayers(true)).find((p) => p.name === 'B');
-    await removePlayer(b.id, 'injured', false);
+    await removePlayer(b.id, 'tired', false);
     const after = await getPlayers(true);
     expect(after[after.length - 1].name).toBe('B');
-    expect(after[after.length - 1].status).toBe('injured');
+    expect(after[after.length - 1].status).toBe('tired');
   });
 
   it('restorePlayerToAvailable libera cansado/lesionado para o fim da fila', async () => {
@@ -1363,7 +1363,7 @@ describe('estatísticas globais e manutenção', () => {
       const g = store.get(hurtId);
       g.onsuccess = () => {
         const p = g.result;
-        p.status = 'injured';
+        p.status = 'tired';
         store.put(p);
       };
       g.onerror = () => reject(g.error);
@@ -1395,9 +1395,9 @@ describe('stress flow: alta carga com fadiga e substituição', () => {
 
     const churnMoments = [
       { matchNo: 4, reason: 'tired' },
-      { matchNo: 8, reason: 'injured' },
+      { matchNo: 8, reason: 'tired' },
       { matchNo: 12, reason: 'tired' },
-      { matchNo: 16, reason: 'injured' },
+      { matchNo: 16, reason: 'tired' },
       { matchNo: 20, reason: 'tired' },
     ];
 
@@ -1572,6 +1572,78 @@ describe('finalizeMatch grava o próximo jogo na mesma transação', () => {
     expect(stored.scheduleSkipped).toBeUndefined();
     expect((await getMatches(rid)).filter((m) => m.status === 'scheduled')).toHaveLength(0);
     expect((await getTeams(rid)).find((t) => t.id === waiting.id).status).toBe('waiting');
+  });
+
+  it('empate com fila de espera sem 1 time: o escolhido fica e o outro vai para a fila', async () => {
+    const rid = await testRoundId();
+    for (let i = 1; i <= 13; i += 1) {
+      await addPlayer(`E${i}`);
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    const fieldA = await formTeam(5, rid);
+    const fieldB = await formTeam(5, rid);
+    const match = await scheduleMatch(rid, fieldA.id, fieldB.id, { teamSize: 5 });
+
+    expect(await getDrawTiebreakerMode(rid, 5)).toBe('winner');
+    await expect(finalizeMatch(match.id, 'draw', { teamSize: 5 })).rejects.toThrow(
+      'REQUIRES_TIEBREAKER'
+    );
+
+    const saved = await finalizeMatch(match.id, 'draw', {
+      teamSize: 5,
+      tiebreakerWinnerTeamId: fieldB.id,
+    });
+    expect(saved.result).toBe('draw');
+    expect(saved.drawStayTeamId).toBe(fieldB.id);
+
+    const teams = await getTeams(rid);
+    expect(teams.find((t) => t.id === fieldA.id)).toBeUndefined();
+    expect(teams.find((t) => t.id === fieldB.id).status).toBe('in_field');
+    expect(fieldA.labelIndex).toBe(0);
+    expect(fieldB.labelIndex).toBe(1);
+    expect(teams.find((t) => t.id === fieldB.id).labelIndex).toBe(1);
+    expect(saved.teamALabel).toBe('Com camisa');
+    expect(saved.teamBLabel).toBe('Sem camisa');
+    const players = await getPlayers();
+    const byId = Object.fromEntries(players.map((p) => [p.id, p]));
+    expect(fieldA.players.every((id) => byId[id].status === 'available')).toBe(true);
+    expect(fieldB.players.every((id) => byId[id].status === 'in_field')).toBe(true);
+
+    const next = await formTeam(5, rid);
+    expect(next.labelIndex).toBe(0);
+  });
+
+  it('time da espera que entra em campo assume o nome de camisa do perdedor', async () => {
+    const rid = await testRoundId();
+    for (let i = 1; i <= 15; i += 1) {
+      await addPlayer(`W${i}`);
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    const fieldA = await formTeam(5, rid);
+    const fieldB = await formTeam(5, rid);
+    const waiting = await formTeam(5, rid);
+    expect(waiting.labelIndex).toBe(2);
+    const match = await scheduleMatch(rid, fieldA.id, fieldB.id, { teamSize: 5 });
+    await finalizeMatch(match.id, 'A_win', { teamSize: 5 });
+
+    const next = (await getMatches(rid)).find((m) => m.status === 'scheduled');
+    expect([next.teamA, next.teamB].sort()).toEqual([fieldA.id, waiting.id].sort());
+    const teams = await getTeams(rid);
+    expect(teams.find((t) => t.id === fieldA.id).labelIndex).toBe(0);
+    expect(teams.find((t) => t.id === waiting.id).labelIndex).toBe(1);
+  });
+
+  it('empate com um time completo esperando continua pedindo só a prioridade', async () => {
+    const rid = await testRoundId();
+    for (let i = 1; i <= 15; i += 1) {
+      await addPlayer(`P${i}`);
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    const fieldA = await formTeam(5, rid);
+    const fieldB = await formTeam(5, rid);
+    await formTeam(5, rid);
+    await scheduleMatch(rid, fieldA.id, fieldB.id, { teamSize: 5 });
+    expect(await getDrawTiebreakerMode(rid, 5)).toBe('priority');
   });
 });
 

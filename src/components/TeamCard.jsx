@@ -77,7 +77,6 @@ export default function TeamCard({
               {player && (
                 <span className="player-badge">
                   {team.status === 'waiting' && player.status === 'available' && ' · fila'}
-                  {player.status === 'injured' ? ' · Lesão' : ''}
                   {player.status === 'tired' ? ' · Cansado' : ''}
                 </span>
               )}
@@ -92,7 +91,7 @@ export default function TeamCard({
         {onEditTeam && (
           <button
             type="button"
-            className="btn btn-outline btn-sm team-edit-btn"
+            className="btn btn-ghost btn-sm team-edit-btn"
             onClick={() => onEditTeam(team, label || 'Time')}
             aria-label={`Editar time ${label || 'Time'}`}
           >
@@ -102,7 +101,7 @@ export default function TeamCard({
         {onDeleteTeam && (
           <button
             type="button"
-            className="btn btn-outline btn-sm btn-danger-outline"
+            className="btn btn-ghost btn-sm btn-danger-text"
             onClick={() => onDeleteTeam(team.id)}
             aria-label={`Excluir time ${label || 'Time'}`}
           >

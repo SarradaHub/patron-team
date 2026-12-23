@@ -30,8 +30,8 @@ describe('resultado no histórico', () => {
   });
 
   it.each([
-    ['Time A venceu', 'A_win'],
-    ['Time B venceu', 'B_win'],
+    ['Com camisa venceu', 'A_win'],
+    ['Sem camisa venceu', 'B_win'],
     ['Empate', 'draw'],
   ])('%s finaliza na hora, sem diálogo', async (label, result) => {
     const onFinalizeResult = vi.fn();

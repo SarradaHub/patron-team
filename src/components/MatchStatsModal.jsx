@@ -4,10 +4,10 @@ import {
   bulkUpsertPlayerStats,
 } from '../api/indexeddb.js';
 import {
-  eligibleExternalGoalkeeperIds,
-  getFieldRosterIds,
+  externalGoalkeeperOptionIds,
+  matchRosterIds,
 } from '../domain/goalkeeperEligibility.js';
-import { labelMatchSide } from '../domain/teamLabels.js';
+import { labelMatchSide, matchSideName } from '../domain/teamLabels.js';
 import { validateMatchPlayerStats } from '../domain/playerStatRules.js';
 import ModalFrame from './ModalFrame.jsx';
 
@@ -167,6 +167,8 @@ export default function MatchStatsModal({
   onSaved,
   onFinalizeFromStats,
   onRequestDrawFromStats,
+  onCorrectResult,
+  teamLabelById = {},
 }) {
   const nameById = useMemo(
     () => Object.fromEntries((allPlayers || []).map((p) => [p.id, p.name])),
@@ -188,11 +190,11 @@ export default function MatchStatsModal({
   const [gkStatsB, setGkStatsB] = useState({ goals: 0, assists: 0, ownGoals: 0 });
   const [saveErrors, setSaveErrors] = useState([]);
 
-  const idsField = useMemo(() => getFieldRosterIds(match, teamA, teamB), [match, teamA, teamB]);
+  const idsField = useMemo(() => matchRosterIds(match, teamA, teamB), [match, teamA, teamB]);
 
   const eligA = useMemo(
     () =>
-      eligibleExternalGoalkeeperIds(
+      externalGoalkeeperOptionIds(
         match,
         teams,
         allPlayers || [],
@@ -205,7 +207,7 @@ export default function MatchStatsModal({
 
   const eligB = useMemo(
     () =>
-      eligibleExternalGoalkeeperIds(
+      externalGoalkeeperOptionIds(
         match,
         teams,
         allPlayers || [],
@@ -246,10 +248,9 @@ export default function MatchStatsModal({
         existing.filter((s) => !s.wasGoalkeeper).map((s) => [s.playerId, s])
       );
 
-      const liveA = teamMap[match.teamA];
-      const liveB = teamMap[match.teamB];
-      let idsA = liveA?.players?.length ? [...liveA.players] : [...(match.rosterA || [])];
-      let idsB = liveB?.players?.length ? [...liveB.players] : [...(match.rosterB || [])];
+      const rosters = matchRosterIds(match, teamMap[match.teamA], teamMap[match.teamB]);
+      let idsA = rosters.idsA;
+      let idsB = rosters.idsB;
 
       if (!idsA.length) {
         idsA = [
@@ -424,8 +425,10 @@ export default function MatchStatsModal({
   const goalsA = sumGoals(rowsA) + sumOwn(rowsB) + gkGoalsA + gkOwnB;
   const goalsB = sumGoals(rowsB) + sumOwn(rowsA) + gkGoalsB + gkOwnA;
 
-  const sideTitleA = labelMatchSide(match.teamA, 'A', teamMap);
-  const sideTitleB = labelMatchSide(match.teamB, 'B', teamMap);
+  const sideTitleA = labelMatchSide(match.teamA, 'A', teamMap, match, teamLabelById);
+  const sideTitleB = labelMatchSide(match.teamB, 'B', teamMap, match, teamLabelById);
+  const nameA = matchSideName(match, 'A', teamMap, teamLabelById);
+  const nameB = matchSideName(match, 'B', teamMap, teamLabelById);
 
   const canSave = rowsA.length > 0 || rowsB.length > 0 || gkTeamA || gkTeamB;
   const isScheduled = match.status === 'scheduled';
@@ -437,10 +440,10 @@ export default function MatchStatsModal({
         <h3>Stats da partida</h3>
         <p className="match-stats-score-line">
           <span className="match-stats-score-side match-stats-score-side--a">
-            <strong>{goalsA}</strong> Time A
+            <strong>{goalsA}</strong> {nameA}
           </span>
           <span className="match-stats-score-side match-stats-score-side--b">
-            <strong>{goalsB}</strong> Time B
+            <strong>{goalsB}</strong> {nameB}
           </span>
         </p>
         {saveErrors.length > 0 ? (
@@ -554,7 +557,7 @@ export default function MatchStatsModal({
                 disabled={!canSave}
                 onClick={() => askResult('A_win')}
               >
-                Time A venceu
+                {nameA} venceu
               </button>
               <button
                 type="button"
@@ -570,8 +573,36 @@ export default function MatchStatsModal({
                 disabled={!canSave}
                 onClick={() => askResult('B_win')}
               >
-                Time B venceu
+                {nameB} venceu
               </button>
+            </div>
+          </div>
+        ) : null}
+        {onCorrectResult && match.status === 'finalized' ? (
+          <div className="match-stats-result-panel">
+            <h4 className="match-stats-result-title">Corrigir resultado</h4>
+            <p className="modal-sub subtle">
+              Recalcula V/E/D. Não muda elencos nem gira a fila.
+            </p>
+            <div className="match-stats-result-actions">
+              {[
+                ['A_win', `${nameA} venceu`, 'btn-a-win'],
+                ['draw', 'Empate', 'btn-draw'],
+                ['B_win', `${nameB} venceu`, 'btn-b-win'],
+              ].map(([result, label, cls]) => (
+                <button
+                  key={result}
+                  type="button"
+                  className={`btn btn-match ${cls} btn-sm${match.result === result ? ' is-current' : ''}`}
+                  aria-pressed={match.result === result}
+                  onClick={async () => {
+                    await onCorrectResult(result);
+                    onClose();
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         ) : null}
